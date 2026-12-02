@@ -1,0 +1,450 @@
+"""FastAPI server providing OCS image-optimized query endpoint, SSE monitor, and web UI."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .bailian_client import BailianClient
+from .config import BASE_DIR, ConfigManager
+from .database import QuestionBankDB, compute_cache_key
+from .image_processor import clean_sentinel, prepare_question_images
+from .ocs_adapter import (
+    build_ocs_wrapper_config,
+    normalize_options_text,
+    normalize_question_type,
+)
+
+
+WEB_DIR = BASE_DIR / "web"
+
+
+class EventBus:
+    """In-process pub/sub fan-out for live SSE log streaming."""
+
+    def __init__(self) -> None:
+        self._subscribers: set[asyncio.Queue[str]] = set()
+
+    def subscribe(self) -> asyncio.Queue[str]:
+        q: asyncio.Queue[str] = asyncio.Queue(maxsize=100)
+        self._subscribers.add(q)
+        return q
+
+    def unsubscribe(self, q: asyncio.Queue[str]) -> None:
+        self._subscribers.discard(q)
+
+    async def publish(self, event_name: str, payload: dict[str, Any]) -> None:
+        msg = f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+        stale: list[asyncio.Queue[str]] = []
+        for q in list(self._subscribers):
+            try:
+                if q.full():
+                    q.get_nowait()
+                q.put_nowait(msg)
+            except Exception:
+                stale.append(q)
+        for q in stale:
+            self._subscribers.discard(q)
+
+
+class QuestionCreatePayload(BaseModel):
+    q_type: str = Field(default="unknown")
+    title: str
+    options: str = Field(default="")
+    answer: str
+    analysis: str = Field(default="")
+
+
+class QuestionUpdatePayload(BaseModel):
+    q_type: str | None = None
+    title: str | None = None
+    options: str | None = None
+    answer: str | None = None
+    analysis: str | None = None
+
+
+class TestConnectionPayload(BaseModel):
+    bailian_api_key: str | None = None
+    bailian_base_url: str | None = None
+    vision_model: str | None = None
+    text_model: str | None = None
+    test_vision: bool = True
+
+
+def _check_query_auth(request: Request, api_token: str) -> None:
+    if not api_token:
+        return
+    auth = request.headers.get("Authorization", "")
+    token_hdr = request.headers.get("X-Token", "")
+    query_tok = request.query_params.get("token", "")
+    expected = f"Bearer {api_token}"
+    if auth == expected or auth == api_token or token_hdr == api_token or query_tok == api_token:
+        return
+    raise HTTPException(status_code=401, detail="无效或缺失 API Token")
+
+
+def create_app(
+    config_path: Path | None = None,
+    db_path: Path | None = None,
+    bailian_client: BailianClient | None = None,
+) -> FastAPI:
+    """Application factory supporting isolated paths/clients for testing."""
+    cfg_mgr = ConfigManager(config_path=config_path)
+    db = QuestionBankDB(db_path=db_path)
+    client = bailian_client or BailianClient(max_concurrency=cfg_mgr.get().max_concurrency)
+    bus = EventBus()
+
+    app = FastAPI(title="OCS 百炼图文题库", version="1.0.0")
+    app.state.cfg_mgr = cfg_mgr
+    app.state.db = db
+    app.state.bailian_client = client
+    app.state.bus = bus
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    if WEB_DIR.exists():
+        app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
+
+    @app.get("/")
+    async def index():
+        index_file = WEB_DIR / "index.html"
+        if not index_file.exists():
+            return JSONResponse({"status": "ok", "msg": "Web UI not found"})
+        return FileResponse(str(index_file))
+
+    @app.get("/api/health")
+    async def health():
+        cfg = cfg_mgr.get()
+        return {
+            "status": "ok",
+            "version": "1.0.0",
+            "port": cfg.port,
+            "has_api_key": bool(cfg.bailian_api_key),
+        }
+
+    async def _handle_query(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+        cfg = cfg_mgr.get()
+        _check_query_auth(request, cfg.api_token)
+        t0 = time.perf_counter()
+
+        q_type = normalize_question_type(body.get("type") or body.get("q_type"))
+        raw_title = clean_sentinel(body.get("title") or body.get("question") or "")
+        raw_options = normalize_options_text(body.get("options"))
+        sug_title = clean_sentinel(body.get("suggestion_title"))
+        sug_options = normalize_options_text(body.get("suggestion_options"))
+        raw_images = body.get("images")
+        skip_cache = bool(body.get("skip_cache", False))
+
+        eff_title, eff_options, processed_images = await prepare_question_images(
+            raw_title=raw_title,
+            raw_options=raw_options,
+            suggestion_title=sug_title,
+            suggestion_options=sug_options,
+            raw_images=raw_images,
+            config=cfg,
+        )
+
+        if not eff_title.strip():
+            return {
+                "code": 0,
+                "msg": "题目为空",
+                "question": "",
+                "answer": "",
+            }
+
+        image_hashes = [img.sha256 for img in processed_images]
+        image_thumbs = [img.thumbnail_url for img in processed_images]
+        cache_key = compute_cache_key(q_type, eff_title, eff_options, image_hashes)
+
+        # 1. Cache lookup
+        if cfg.enable_cache and not skip_cache:
+            cached = db.find_cached(cache_key)
+            if cached:
+                latency_ms = int((time.perf_counter() - t0) * 1000)
+                log_entry = db.add_log(
+                    q_type=q_type,
+                    title=eff_title,
+                    options=eff_options,
+                    answer=cached["answer"],
+                    analysis=cached.get("analysis", ""),
+                    image_thumbnails=image_thumbs or cached.get("image_thumbnails", []),
+                    model=cached.get("model") or "cache",
+                    cache_hit=True,
+                    status="success",
+                    latency_ms=latency_ms,
+                )
+                await bus.publish("query_log", {"log": log_entry, "stats": db.get_stats()})
+                return {
+                    "code": 1,
+                    "question": raw_title or eff_title,
+                    "answer": cached["answer"],
+                    "analysis": cached.get("analysis", ""),
+                    "model": cached.get("model") or "cache",
+                    "cache_hit": True,
+                    "image_count": len(processed_images),
+                    "latency_ms": latency_ms,
+                }
+
+        # 2. Solve via Alibaba Cloud Bailian
+        try:
+            res = await client.solve(
+                config=cfg,
+                q_type=q_type,
+                title=eff_title,
+                options=eff_options,
+                images=processed_images,
+            )
+            if not res.answer:
+                raise RuntimeError("模型未返回有效答案")
+
+            db.upsert_question(
+                q_type=q_type,
+                title=eff_title,
+                raw_title=raw_title or eff_title,
+                options=eff_options,
+                answer=res.answer,
+                analysis=res.analysis,
+                image_hashes=image_hashes,
+                image_thumbnails=image_thumbs,
+                model=res.model,
+                source="bailian",
+                cache_key=cache_key,
+            )
+
+            latency_ms = int((time.perf_counter() - t0) * 1000)
+            log_entry = db.add_log(
+                q_type=q_type,
+                title=eff_title,
+                options=eff_options,
+                answer=res.answer,
+                analysis=res.analysis,
+                image_thumbnails=image_thumbs,
+                model=res.model,
+                cache_hit=False,
+                status="success",
+                latency_ms=latency_ms,
+                prompt_tokens=res.prompt_tokens,
+                completion_tokens=res.completion_tokens,
+            )
+            await bus.publish("query_log", {"log": log_entry, "stats": db.get_stats()})
+            return {
+                "code": 1,
+                "question": raw_title or eff_title,
+                "answer": res.answer,
+                "analysis": res.analysis,
+                "model": res.model,
+                "cache_hit": False,
+                "image_count": len(processed_images),
+                "latency_ms": latency_ms,
+            }
+        except Exception as exc:
+            latency_ms = int((time.perf_counter() - t0) * 1000)
+            err_msg = str(exc)
+            model_used = (
+                cfg.vision_model
+                if (processed_images or cfg.use_vision_for_all)
+                else cfg.text_model
+            )
+            log_entry = db.add_log(
+                q_type=q_type,
+                title=eff_title,
+                options=eff_options,
+                answer="",
+                analysis="",
+                image_thumbnails=image_thumbs,
+                model=model_used,
+                cache_hit=False,
+                status="error",
+                error_msg=err_msg,
+                latency_ms=latency_ms,
+            )
+            await bus.publish("query_log", {"log": log_entry, "stats": db.get_stats()})
+            return {
+                "code": 0,
+                "msg": err_msg,
+                "question": raw_title or eff_title,
+                "answer": "",
+                "image_count": len(processed_images),
+                "latency_ms": latency_ms,
+            }
+
+    @app.post("/api/query")
+    @app.post("/query")
+    @app.post("/search")
+    async def query_endpoint(
+        request: Request, body: dict[str, Any] = Body(default_factory=dict)
+    ):
+        return await _handle_query(request, body)
+
+    @app.get("/api/events")
+    async def events(request: Request):
+        queue = bus.subscribe()
+
+        async def generator():
+            try:
+                init_payload = {
+                    "stats": db.get_stats(),
+                }
+                yield f"event: init\ndata: {json.dumps(init_payload, ensure_ascii=False)}\n\n"
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        msg = await asyncio.wait_for(queue.get(), timeout=15.0)
+                        yield msg
+                    except asyncio.TimeoutError:
+                        yield ": keepalive\n\n"
+            finally:
+                bus.unsubscribe(queue)
+
+        return StreamingResponse(
+            generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @app.get("/api/stats")
+    async def get_stats():
+        return db.get_stats()
+
+    @app.get("/api/logs")
+    async def list_logs(limit: int = Query(default=100, ge=1, le=500)):
+        return {"items": db.list_logs(limit=limit)}
+
+    @app.delete("/api/logs")
+    async def clear_logs():
+        removed = db.clear_logs()
+        await bus.publish("logs_cleared", {"stats": db.get_stats()})
+        return {"ok": True, "removed": removed}
+
+    @app.get("/api/questions")
+    async def list_questions(
+        search: str = Query(default=""),
+        filter: str = Query(default="all"),
+        page: int = Query(default=1, ge=1),
+        page_size: int = Query(default=20, ge=1, le=100),
+    ):
+        return db.list_questions(
+            search=search, filter_type=filter, page=page, page_size=page_size
+        )
+
+    @app.get("/api/questions/export")
+    async def export_questions():
+        items = db.export_questions()
+        return {"count": len(items), "items": items}
+
+    @app.post("/api/questions/import")
+    async def import_questions(payload: Any = Body(...)):
+        if isinstance(payload, dict):
+            items = payload.get("items") or []
+        elif isinstance(payload, list):
+            items = payload
+        else:
+            raise HTTPException(status_code=400, detail="导入格式错误，需提供 JSON 数组或 {items: [...]}")
+        count = db.import_questions(items)
+        return {"ok": True, "imported": count}
+
+    @app.post("/api/questions")
+    async def create_question(payload: QuestionCreatePayload):
+        q = db.upsert_question(
+            q_type=normalize_question_type(payload.q_type),
+            title=payload.title.strip(),
+            raw_title=payload.title.strip(),
+            options=payload.options.strip(),
+            answer=payload.answer.strip(),
+            analysis=payload.analysis.strip(),
+            model="manual",
+            source="manual",
+        )
+        return {"ok": True, "item": q}
+
+    @app.put("/api/questions/{q_id}")
+    async def update_question(q_id: int, payload: QuestionUpdatePayload):
+        updated = db.update_question(
+            q_id,
+            q_type=normalize_question_type(payload.q_type)
+            if payload.q_type is not None
+            else None,
+            title=payload.title.strip() if payload.title is not None else None,
+            options=payload.options.strip() if payload.options is not None else None,
+            answer=payload.answer.strip() if payload.answer is not None else None,
+            analysis=payload.analysis.strip() if payload.analysis is not None else None,
+        )
+        if not updated:
+            raise HTTPException(status_code=404, detail="题目不存在")
+        return {"ok": True, "item": updated}
+
+    @app.delete("/api/questions/{q_id}")
+    async def delete_question(q_id: int):
+        ok = db.delete_question(q_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="题目不存在")
+        return {"ok": True}
+
+    @app.delete("/api/questions")
+    async def clear_questions():
+        removed = db.clear_questions()
+        return {"ok": True, "removed": removed}
+
+    @app.get("/api/config")
+    async def get_config():
+        return cfg_mgr.get_public_dict()
+
+    @app.put("/api/config")
+    async def update_config(patch: dict[str, Any] = Body(default_factory=dict)):
+        cfg_mgr.update(patch)
+        return {"ok": True, "config": cfg_mgr.get_public_dict()}
+
+    @app.post("/api/config/test")
+    async def test_config(payload: TestConnectionPayload = Body(default_factory=TestConnectionPayload)):
+        cfg = cfg_mgr.get()
+        if payload.bailian_api_key and "****" not in payload.bailian_api_key:
+            cfg.bailian_api_key = payload.bailian_api_key.strip()
+        if payload.bailian_base_url:
+            cfg.bailian_base_url = payload.bailian_base_url.strip().rstrip("/")
+        if payload.vision_model:
+            cfg.vision_model = payload.vision_model.strip()
+        if payload.text_model:
+            cfg.text_model = payload.text_model.strip()
+
+        try:
+            res = await client.test_connection(cfg, test_vision=payload.test_vision)
+            return res
+        except Exception as exc:
+            return JSONResponse(
+                status_code=400,
+                content={"ok": False, "error": str(exc)},
+            )
+
+    @app.get("/api/ocs-config")
+    async def get_ocs_config():
+        cfg = cfg_mgr.get()
+        wrappers = build_ocs_wrapper_config(cfg)
+        return {
+            "wrappers": wrappers,
+            "json_text": json.dumps(wrappers, ensure_ascii=False, indent=2),
+        }
+
+    return app
+
+
+app = create_app()

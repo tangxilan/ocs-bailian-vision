@@ -1,0 +1,159 @@
+"""End-to-end API tests simulating OCS 5.0 imageOptimize requests."""
+
+from __future__ import annotations
+
+import base64
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app.bailian_client import BailianClient
+from app.main import create_app
+
+
+def _png_data_url(color: tuple[int, int, int]) -> str:
+    img = Image.new("RGB", (40, 40), color)
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+class FakeBailianClient(BailianClient):
+    """Deterministic fake Bailian client recording payloads sent to the model."""
+
+    def __init__(self) -> None:
+        super().__init__(max_concurrency=2)
+        self.calls: list[dict[str, Any]] = []
+        self.next_raw_reply: str = '{"answer": "[图片2]", "analysis": "图2符合题意"}'
+
+    async def _post_chat_completions(self, config, payload):
+        self.calls.append(payload)
+        return {
+            "model": payload["model"],
+            "choices": [{"message": {"content": self.next_raw_reply}}],
+            "usage": {"prompt_tokens": 120, "completion_tokens": 25},
+        }
+
+
+def _make_test_client(tmp_path: Path):
+    fake = FakeBailianClient()
+    app = create_app(
+        config_path=tmp_path / "config.json",
+        db_path=tmp_path / "bank.db",
+        bailian_client=fake,
+    )
+    return TestClient(app), fake
+
+
+def test_ocs_config_satisfies_image_optimize_rules(tmp_path: Path):
+    client, _ = _make_test_client(tmp_path)
+    res = client.get("/api/ocs-config")
+    assert res.status_code == 200
+    wrappers = res.json()["wrappers"]
+    assert isinstance(wrappers, list) and len(wrappers) == 1
+    w = wrappers[0]
+
+    # Mirrors OCS AnswerWrapperParser.fromObject + isAnswererWrapperSupportImageOptimize
+    assert w["method"].lower() == "post"
+    assert w["type"] == "GM_xmlhttpRequest"
+    assert "${suggestion_title}" in str(w["data"]["suggestion_title"])
+    assert "${suggestion_options}" in str(w["data"]["suggestion_options"])
+    assert "images" in w["data"]["images"]["handler"]
+    assert isinstance(w["handler"], str) and "res.answer" in w["handler"]
+
+
+def test_ocs_image_query_and_image_aware_cache(tmp_path: Path):
+    client, fake = _make_test_client(tmp_path)
+
+    img_q = _png_data_url((255, 0, 0))
+    img_opt_a = _png_data_url((0, 255, 0))
+    img_opt_b = _png_data_url((0, 0, 255))
+
+    payload1 = {
+        "type": "single",
+        "title": "下图中哪个代表正弦曲线？ https://example.com/q.png",
+        "options": "A. https://example.com/a.png\nB. https://example.com/b.png",
+        "suggestion_title": "下图中哪个代表正弦曲线？ [图片1] ",
+        "suggestion_options": "A.  [图片2] \nB.  [图片3] ",
+        "images": [img_q, img_opt_a, img_opt_b],
+    }
+
+    # First call -> hits FakeBailianClient with 3 interleaved images
+    r1 = client.post("/api/query", json=payload1)
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["code"] == 1
+    assert d1["answer"] == "[图片2]"
+    assert d1["cache_hit"] is False
+    assert d1["image_count"] == 3
+    assert len(fake.calls) == 1
+
+    sent_content = fake.calls[0]["messages"][1]["content"]
+    image_blocks = [b for b in sent_content if isinstance(b, dict) and b.get("type") == "image_url"]
+    assert len(image_blocks) == 3
+
+    # Second identical call -> must hit SQLite cache (no extra Bailian call)
+    r2 = client.post("/api/query", json=payload1)
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2["code"] == 1
+    assert d2["cache_hit"] is True
+    assert d2["answer"] == "[图片2]"
+    assert len(fake.calls) == 1
+
+    # Third call: SAME text stem, DIFFERENT image bytes -> MUST miss cache and call model again!
+    fake.next_raw_reply = '{"answer": "[图片3]", "analysis": "换图后选图3"}'
+    payload_diff_img = dict(payload1)
+    payload_diff_img["images"] = [_png_data_url((255, 255, 0)), img_opt_a, img_opt_b]
+    r3 = client.post("/api/query", json=payload_diff_img)
+    assert r3.status_code == 200
+    d3 = r3.json()
+    assert d3["code"] == 1
+    assert d3["cache_hit"] is False
+    assert d3["answer"] == "[图片3]"
+    assert len(fake.calls) == 2
+
+
+def test_questions_crud_and_config_masking(tmp_path: Path):
+    client, _ = _make_test_client(tmp_path)
+
+    # Set API key and verify masking on GET
+    put_res = client.put(
+        "/api/config",
+        json={"bailian_api_key": "sk-1234567890abcdef", "vision_model": "qwen-vl-max"},
+    )
+    assert put_res.status_code == 200
+    pub_cfg = client.get("/api/config").json()
+    assert pub_cfg["has_bailian_api_key"] is True
+    assert pub_cfg["bailian_api_key"] == "sk-****cdef"
+
+    # Updating unrelated field with masked key must NOT overwrite real key
+    client.put("/api/config", json={"bailian_api_key": "sk-****cdef", "temperature": 0.2})
+    assert client.app.state.cfg_mgr.get().bailian_api_key == "sk-1234567890abcdef"
+
+    # Question CRUD
+    c_res = client.post(
+        "/api/questions",
+        json={
+            "q_type": "single",
+            "title": "1+1等于几？",
+            "options": "A. 1\nB. 2",
+            "answer": "2",
+            "analysis": "基础加法",
+        },
+    )
+    assert c_res.status_code == 200
+    q_id = c_res.json()["item"]["id"]
+
+    list_res = client.get("/api/questions?search=等于几").json()
+    assert list_res["total"] == 1
+
+    u_res = client.put(f"/api/questions/{q_id}", json={"answer": "2"})
+    assert u_res.status_code == 200
+
+    del_res = client.delete(f"/api/questions/{q_id}")
+    assert del_res.status_code == 200
+    assert client.get("/api/questions").json()["total"] == 0

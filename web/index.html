@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OCS 百炼图文题库 · 图片题优化版</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">题</div>
+        <div>
+          <div class="brand-title">OCS 百炼图文题库</div>
+          <div class="brand-sub">支持 OCS 图片题优化</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-btn active" data-tab="monitor">
+          <span class="nav-dot"></span>
+          <span>实时监控</span>
+        </button>
+        <button class="nav-btn" data-tab="bank">
+          <span class="nav-dot"></span>
+          <span>本地题库</span>
+        </button>
+        <button class="nav-btn" data-tab="bailian">
+          <span class="nav-dot"></span>
+          <span>百炼配置</span>
+        </button>
+        <button class="nav-btn" data-tab="ocs">
+          <span class="nav-dot"></span>
+          <span>OCS 配置</span>
+        </button>
+        <button class="nav-btn" data-tab="playground">
+          <span class="nav-dot"></span>
+          <span>图文调试台</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="status-pill" id="serverStatusPill">
+          <span class="status-indicator" id="statusDot"></span>
+          <span id="statusText">连接中...</span>
+        </div>
+        <div class="key-hint" id="apiKeyHint">检查 API Key...</div>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- 1. Monitor Tab -->
+      <section class="tab-panel active" id="tab-monitor">
+        <header class="page-header">
+          <div>
+            <h1>实时搜题监控</h1>
+            <p>自动接收 OCS 请求并实时渲染题目图片缩略图、百炼模型回复与缓存命中状态</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="refreshLogsBtn">刷新</button>
+            <button class="btn btn-danger-ghost" id="clearLogsBtn">清空日志</button>
+          </div>
+        </header>
+
+        <div class="stats-grid" id="statsGrid">
+          <div class="stat-card">
+            <div class="stat-label">今日搜题</div>
+            <div class="stat-value" id="statTodayQueries">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">含图识题</div>
+            <div class="stat-value accent" id="statImageQueries">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">缓存命中率</div>
+            <div class="stat-value success" id="statCacheRate">0%</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">本地题库数</div>
+            <div class="stat-value" id="statTotalQuestions">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">累计 Tokens</div>
+            <div class="stat-value" id="statTotalTokens">0</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>搜题记录流 (SSE 实时推送)</h2>
+            <span class="muted" id="sseStateLabel">实时流已连接</span>
+          </div>
+          <div id="logsList" class="logs-list">
+            <div class="empty-state">暂无搜题记录。启动 OCS 并配置本软件后，题目与图片会实时出现在这里。</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Local Bank Tab -->
+      <section class="tab-panel" id="tab-bank">
+        <header class="page-header">
+          <div>
+            <h1>本地题库管理</h1>
+            <p>按题目文本 + 有序图片 SHA-256 哈希精确缓存，同干不同图绝不串题</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-primary" id="addQuestionBtn">+ 新增题目</button>
+            <button class="btn btn-secondary" id="exportBankBtn">导出 JSON</button>
+            <label class="btn btn-secondary file-label">
+              导入 JSON
+              <input type="file" id="importBankInput" accept=".json" hidden />
+            </label>
+            <button class="btn btn-danger-ghost" id="clearBankBtn">清空题库</button>
+          </div>
+        </header>
+
+        <div class="toolbar card">
+          <input type="text" id="bankSearchInput" class="input" placeholder="搜索题干、选项或答案..." />
+          <div class="segmented" id="bankFilterGroup">
+            <button class="seg-btn active" data-filter="all">全部</button>
+            <button class="seg-btn" data-filter="image">仅含图题</button>
+            <button class="seg-btn" data-filter="text">纯文本题</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div id="bankList" class="bank-list">
+            <div class="empty-state">题库为空</div>
+          </div>
+          <div class="pagination" id="bankPagination"></div>
+        </div>
+      </section>
+
+      <!-- 3. Bailian Config Tab -->
+      <section class="tab-panel" id="tab-bailian">
+        <header class="page-header">
+          <div>
+            <h1>阿里云百炼与图像预处理配置</h1>
+            <p>配置百炼 API Key、视觉/文本模型以及针对网课公式图/小图的增强策略</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="testBailianBtn">一键测试连通性 (文本+识图)</button>
+            <button class="btn btn-primary" id="saveConfigBtn">保存配置</button>
+          </div>
+        </header>
+
+        <div id="testResultBanner" class="banner hidden"></div>
+
+        <form id="configForm" class="config-grid">
+          <div class="card">
+            <h2>百炼 API 与模型</h2>
+            <div class="form-group">
+              <label>百炼 API Key (DASHSCOPE_API_KEY)</label>
+              <div class="input-with-btn">
+                <input type="password" id="cfgApiKey" class="input" placeholder="sk-xxxxxxxxxxxxxxxx" autocomplete="off" />
+                <button type="button" class="btn btn-secondary" id="toggleKeyBtn">显示</button>
+              </div>
+              <small class="hint">已保存的 Key 会脱敏显示为 sk-****xxxx；若不修改请保持原样。</small>
+            </div>
+
+            <div class="form-group">
+              <label>百炼 Base URL (兼容 OpenAI 模式)</label>
+              <div class="preset-row">
+                <button type="button" class="chip" data-baseurl="https://dashscope.aliyuncs.com/compatible-mode/v1">华北2 (北京)</button>
+                <button type="button" class="chip" data-baseurl="https://dashscope-intl.aliyuncs.com/compatible-mode/v1">新加坡 (国际)</button>
+              </div>
+              <input type="text" id="cfgBaseUrl" class="input" />
+            </div>
+
+            <div class="form-group">
+              <label>视觉识图模型 (题目含图片时自动启用)</label>
+              <div class="preset-row">
+                <button type="button" class="chip" data-vision="qwen-vl-max">qwen-vl-max</button>
+                <button type="button" class="chip" data-vision="qwen-vl-plus">qwen-vl-plus</button>
+                <button type="button" class="chip" data-vision="qwen2.5-vl-72b-instruct">qwen2.5-vl-72b-instruct</button>
+                <button type="button" class="chip" data-vision="qwen3-vl-plus">qwen3-vl-plus</button>
+                <button type="button" class="chip" data-vision="qvq-max">qvq-max</button>
+              </div>
+              <input type="text" id="cfgVisionModel" class="input" />
+            </div>
+
+            <div class="form-group">
+              <label>纯文本模型 (题目无图片时自动启用，省钱更快)</label>
+              <div class="preset-row">
+                <button type="button" class="chip" data-text="qwen-plus">qwen-plus</button>
+                <button type="button" class="chip" data-text="qwen-max">qwen-max</button>
+                <button type="button" class="chip" data-text="qwen-turbo">qwen-turbo</button>
+                <button type="button" class="chip" data-text="qwen3-max">qwen3-max</button>
+                <button type="button" class="chip" data-text="deepseek-v3">deepseek-v3</button>
+              </div>
+              <input type="text" id="cfgTextModel" class="input" />
+            </div>
+
+            <div class="checkbox-row">
+              <label class="checkbox-label">
+                <input type="checkbox" id="cfgUseVisionAll" />
+                <span>全部题目都强制使用视觉模型</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>图片优化与服务参数</h2>
+            <div class="checkbox-row">
+              <label class="checkbox-label">
+                <input type="checkbox" id="cfgWhiteBg" />
+                <span>透明 PNG 公式图自动铺纯白底色（强烈推荐，防止黑底看不清公式）</span>
+              </label>
+            </div>
+            <div class="checkbox-row">
+              <label class="checkbox-label">
+                <input type="checkbox" id="cfgAutoDownload" />
+                <span>未收到 Base64 时自动尝试下载题目中的图片 URL（兼容旧版 OCS）</span>
+              </label>
+            </div>
+            <div class="checkbox-row">
+              <label class="checkbox-label">
+                <input type="checkbox" id="cfgEnableCache" />
+                <span>开启本地 SQLite 图文缓存（按题干+图片哈希匹配）</span>
+              </label>
+            </div>
+
+            <div class="two-col">
+              <div class="form-group">
+                <label>最小图片边长 (px)</label>
+                <input type="number" id="cfgMinDim" class="input" min="14" max="512" />
+              </div>
+              <div class="form-group">
+                <label>最大图片边长 (px)</label>
+                <input type="number" id="cfgMaxDim" class="input" min="256" max="4096" />
+              </div>
+            </div>
+
+            <div class="two-col">
+              <div class="form-group">
+                <label>Temperature</label>
+                <input type="number" id="cfgTemp" class="input" step="0.05" min="0" max="2" />
+              </div>
+              <div class="form-group">
+                <label>最大并发请求数</label>
+                <input type="number" id="cfgConcurrency" class="input" min="1" max="20" />
+              </div>
+            </div>
+
+            <div class="two-col">
+              <div class="form-group">
+                <label>请求超时 (秒)</label>
+                <input type="number" id="cfgTimeout" class="input" min="5" max="300" />
+              </div>
+              <div class="form-group">
+                <label>监听端口 (修改需重启生效)</label>
+                <input type="number" id="cfgPort" class="input" min="1" max="65535" />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>本地接口访问 Token (可选，留空则免鉴权)</label>
+              <input type="text" id="cfgApiToken" class="input" placeholder="留空表示本机免 Token 直接访问" />
+            </div>
+
+            <div class="form-group">
+              <label>附加系统提示词 (可选)</label>
+              <textarea id="cfgCustomPrompt" class="textarea" rows="3" placeholder="例如：高数题请仔细核对积分上下限与正负号..."></textarea>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <!-- 4. OCS Config Tab -->
+      <section class="tab-panel" id="tab-ocs">
+        <header class="page-header">
+          <div>
+            <h1>OCS 题库配置导出</h1>
+            <p>已按 OCS 5.0 图片题优化规范生成，可直接粘贴到 OCS Desktop / OCS 脚本题库配置中</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-primary" id="copyOcsBtn">一键复制 OCS 题库 JSON</button>
+          </div>
+        </header>
+
+        <div class="card guide-card">
+          <h2>OCS Desktop / 脚本接入步骤（3步完成）</h2>
+          <ol class="steps-list">
+            <li>确保已在本软件「<strong>百炼配置</strong>」中填写你的阿里云百炼 API Key 并测试通过。</li>
+            <li>在 OCS 面板进入「<strong>通用 → 全局设置 → 高级设置</strong>」，打开 <strong>「图片题优化」</strong> 开关（OCS 5.0 会在搜题时自动注入 <code>suggestion_title</code>、<code>suggestion_options</code> 与 Base64 <code>images</code> 数组）。</li>
+            <li>点击右上角「<strong>一键复制 OCS 题库 JSON</strong>」，粘贴到 OCS「<strong>通用 → 全局设置 → 题库配置</strong>」中保存即可！本配置使用 <code>POST + GM_xmlhttpRequest</code>，并通过字段解析器正确传递 <code>env.images</code> 数组，不会触发 OCS“不支持图片题优化”的警告。</li>
+          </ol>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>AnswererWrapper 配置内容</h2>
+            <span class="badge badge-success">已适配 OCS 图片题优化</span>
+          </div>
+          <pre id="ocsJsonPre" class="code-block"></pre>
+        </div>
+      </section>
+
+      <!-- 5. Playground Tab -->
+      <section class="tab-panel" id="tab-playground">
+        <header class="page-header">
+          <div>
+            <h1>图文调试台（OCS 模拟器）</h1>
+            <p>无需打开网课页面，直接上传/粘贴题目截图测试百炼识图与答案格式化效果</p>
+          </div>
+        </header>
+
+        <div class="playground-grid">
+          <div class="card">
+            <h2>模拟 OCS 上题请求</h2>
+            <div class="two-col">
+              <div class="form-group">
+                <label>题型</label>
+                <select id="pgType" class="input">
+                  <option value="single">单选题 (single)</option>
+                  <option value="multiple">多选题 (multiple)</option>
+                  <option value="judgement">判断题 (judgement)</option>
+                  <option value="completion">填空题 (completion)</option>
+                  <option value="unknown">未知 (unknown)</option>
+                </select>
+              </div>
+              <div class="form-group checkbox-bottom">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="pgSkipCache" checked />
+                  <span>跳过缓存 (强制实时请求百炼)</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>题目内容 (可包含 [图片1]、[图片2] 占位符)</label>
+              <textarea id="pgTitle" class="textarea" rows="3" placeholder="例如：如图所示，该函数的导数是？ [图片1]"></textarea>
+            </div>
+
+            <div class="form-group">
+              <label>选项 (每行一个，选项带图也可写 [图片2])</label>
+              <textarea id="pgOptions" class="textarea" rows="4" placeholder="A. sin(x)&#10;B. cos(x)&#10;C. -sin(x)&#10;D. -cos(x)"></textarea>
+            </div>
+
+            <div class="form-group">
+              <label>附带图片（支持点击上传、拖拽、或在此页面按 Ctrl+V 粘贴截图）</label>
+              <div class="dropzone" id="pgDropzone">
+                <input type="file" id="pgFileInput" accept="image/*" multiple hidden />
+                <div>点击选择图片、拖拽图片到此处，或直接 <strong>Ctrl + V</strong> 粘贴截图</div>
+              </div>
+              <div class="pg-thumbs" id="pgThumbs"></div>
+            </div>
+
+            <button class="btn btn-primary btn-full" id="pgSendBtn">发送测试搜题请求 (/api/query)</button>
+          </div>
+
+          <div class="card">
+            <h2>返回结果预览</h2>
+            <div id="pgResultBox" class="pg-result">
+              <div class="empty-state">点击左侧「发送测试搜题请求」查看 OCS 实际收到的响应与解析效果。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Question Edit / Create Modal -->
+  <div class="modal-backdrop hidden" id="questionModal">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="qModalTitle">编辑题目</h3>
+        <button class="btn-icon" id="qModalClose">&times;</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="qEditId" />
+        <div class="form-group">
+          <label>题型</label>
+          <select id="qEditType" class="input">
+            <option value="single">单选题 (single)</option>
+            <option value="multiple">多选题 (multiple)</option>
+            <option value="judgement">判断题 (judgement)</option>
+            <option value="completion">填空题 (completion)</option>
+            <option value="unknown">未知 (unknown)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>题目</label>
+          <textarea id="qEditTitle" class="textarea" rows="3"></textarea>
+        </div>
+        <div class="form-group">
+          <label>选项</label>
+          <textarea id="qEditOptions" class="textarea" rows="3"></textarea>
+        </div>
+        <div class="form-group">
+          <label>答案（多选/多空用 # 分隔）</label>
+          <textarea id="qEditAnswer" class="textarea" rows="2"></textarea>
+        </div>
+        <div class="form-group">
+          <label>解析</label>
+          <textarea id="qEditAnalysis" class="textarea" rows="2"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="qModalCancel">取消</button>
+        <button class="btn btn-primary" id="qModalSave">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lightbox Modal -->
+  <div class="modal-backdrop hidden" id="lightboxModal">
+    <div class="lightbox-wrap">
+      <img id="lightboxImg" src="" alt="预览图" />
+      <button class="btn btn-secondary lightbox-close" id="lightboxClose">关闭</button>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
