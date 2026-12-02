@@ -29,13 +29,21 @@ jobs:
       - name: Run automated tests
         run: pytest -v
 
-      - name: Build single-file EXE
-        run: pyinstaller --clean --noconfirm build.spec
+      - name: Build versioned single-file EXE
+        shell: pwsh
+        run: |
+          if ("${{ github.ref }}" -like "refs/tags/v*") {
+            $env:APP_VERSION = "${{ github.ref_name }}".TrimStart("v")
+          }
+          pyinstaller --clean --noconfirm build.spec
 
       - name: Smoke test built EXE
         shell: pwsh
         run: |
-          $proc = Start-Process -FilePath "dist\OCS-Bailian-Vision.exe" -ArgumentList "--port", "18765", "--no-browser" -PassThru -WindowStyle Hidden
+          $exe = Get-ChildItem "dist\OCS-Bailian-Vision-*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "Built EXE not found in dist/" }
+          Write-Host "Testing $($exe.Name)..."
+          $proc = Start-Process -FilePath $exe.FullName -ArgumentList "--port", "18765", "--no-browser" -PassThru -WindowStyle Hidden
           try {
             $ready = $false
             for ($i = 0; $i -lt 40; $i++) {
@@ -50,7 +58,8 @@ jobs:
 
             $root = Invoke-WebRequest -Uri "http://127.0.0.1:18765/" -UseBasicParsing
             $ocs = Invoke-WebRequest -Uri "http://127.0.0.1:18765/api/ocs-config" -UseBasicParsing
-            if ($root.StatusCode -ne 200 -or $ocs.StatusCode -ne 200) {
+            $probeHead = Invoke-WebRequest -Uri "http://127.0.0.1:18765/api/query?t=12345" -Method Head -UseBasicParsing
+            if ($root.StatusCode -ne 200 -or $ocs.StatusCode -ne 200 -or $probeHead.StatusCode -ne 200) {
               throw "Unexpected HTTP status"
             }
             if (-not (Test-Path "dist\data\config.json") -or -not (Test-Path "dist\data\bank.db")) {
@@ -66,8 +75,9 @@ jobs:
       - name: Generate SHA256SUMS.txt
         shell: pwsh
         run: |
-          $hash = (Get-FileHash "dist\OCS-Bailian-Vision.exe" -Algorithm SHA256).Hash.ToLower()
-          "$hash  OCS-Bailian-Vision.exe" | Set-Content -Path "dist\SHA256SUMS.txt" -Encoding ASCII
+          $exe = Get-ChildItem "dist\OCS-Bailian-Vision-*.exe" | Select-Object -First 1
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($exe.Name)" | Set-Content -Path "dist\SHA256SUMS.txt" -Encoding ASCII
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -79,16 +89,12 @@ jobs:
 
             专为 **OCS 网课助手（ocsjs 4.x / 5.0 及 OCS Desktop）** 打造的本地 AI 图文题库，原生适配 OCS「图片题优化」协议，接入阿里云百炼视觉模型与文本模型。
 
-            ### 更新亮点
-            - 新增 **自动获取最新模型引擎**：支持启动/定时从阿里云百炼接口自动发现最新模型（含动态解析未来新版本号如 `qwen4.5`/`qwen5`），过滤文生图/语音等非答题模型，并按「均衡推荐 / 效果优先 / 极速省钱」策略自动切换视觉与文本模型。
-            - 界面快捷模型标签随实时同步结果动态刷新，支持点击「立即同步并更新推荐模型」一键更新。
-
             ### 使用方法
-            1. 下载下方 **`OCS-Bailian-Vision.exe`**，放到单独文件夹中直接双击运行（无需安装 Python）。
+            1. 下载下方 **`OCS-Bailian-Vision-${{ github.ref_name }}.exe`**，放到单独文件夹中直接双击运行（无需安装 Python）。
             2. 在左侧「百炼配置」填入阿里云百炼 API Key 并保存，点击「一键测试连通性」。
             3. 在 OCS 面板开启「图片题优化」，复制「OCS 配置」中的 JSON 粘贴到 OCS 题库配置即可。
 
             > 校验文件：`SHA256SUMS.txt`
           files: |
-            dist/OCS-Bailian-Vision.exe
+            dist/OCS-Bailian-Vision-*.exe
             dist/SHA256SUMS.txt

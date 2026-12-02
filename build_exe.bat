@@ -24,5 +24,5 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo 打包完成: dist\OCS-Bailian-Vision.exe
+echo 打包完成: dist\OCS-Bailian-Vision-v*.exe
 pause

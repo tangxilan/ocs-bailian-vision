@@ -1,4 +1,17 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
+import re
+from pathlib import Path
+
+def _resolve_version() -> str:
+    env_ver = os.environ.get("APP_VERSION", "").strip().lstrip("vV")
+    if env_ver:
+        return env_ver
+    init_text = Path("app/__init__.py").read_text(encoding="utf-8")
+    m = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', init_text)
+    return m.group(1) if m else "1.0.0"
+
+app_version = _resolve_version()
 
 block_cipher = None
 
@@ -49,7 +62,7 @@ exe = EXE(
     a.zipfiles,
     a.datas,
     [],
-    name='OCS-Bailian-Vision',
+    name=f'OCS-Bailian-Vision-v{app_version}',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

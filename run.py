@@ -14,6 +14,7 @@ import webbrowser
 
 import uvicorn
 
+from app import __version__
 from app.config import ConfigManager, DEFAULT_DATA_DIR
 from app.main import app as fastapi_app
 
@@ -73,8 +74,8 @@ def main() -> None:
     args = parser.parse_args()
 
     url = f"http://127.0.0.1:{args.port}"
-    print(f"[OCS 百炼图文题库] 正在启动服务: {url}")
-    print(f"[OCS 百炼图文题库] 数据目录: {DEFAULT_DATA_DIR}")
+    print(f"[OCS 百炼图文题库 v{__version__}] 正在启动服务: {url}")
+    print(f"[OCS 百炼图文题库 v{__version__}] 数据目录: {DEFAULT_DATA_DIR}")
     if not args.no_browser:
         threading.Thread(target=_open_app_window, args=(url,), daemon=True).start()
 

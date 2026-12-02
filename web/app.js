@@ -190,6 +190,9 @@ async function refreshHealth() {
     const h = await apiFetch("/api/health");
     $("statusDot").classList.add("online");
     $("statusText").textContent = `运行中 :${h.port}`;
+    if (h.version && $("appVersionBadge")) {
+      $("appVersionBadge").textContent = `v${h.version}`;
+    }
     $("apiKeyHint").textContent = h.has_api_key ? "百炼 API Key 已配置" : "未配置百炼 Key（请前往设置）";
   } catch {
     $("statusDot").classList.remove("online");

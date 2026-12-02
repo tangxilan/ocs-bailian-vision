@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from . import __version__
 from .bailian_client import BailianClient
 from .config import ConfigManager, RESOURCE_DIR
 from .database import QuestionBankDB, compute_cache_key
@@ -161,7 +162,7 @@ def create_app(
             except asyncio.CancelledError:
                 pass
 
-    app = FastAPI(title="OCS 百炼图文题库", version="1.0.3", lifespan=lifespan)
+    app = FastAPI(title="OCS 百炼图文题库", version=__version__, lifespan=lifespan)
     app.state.cfg_mgr = cfg_mgr
     app.state.db = db
     app.state.bailian_client = client
@@ -191,7 +192,7 @@ def create_app(
         cfg = cfg_mgr.get()
         return {
             "status": "ok",
-            "version": "1.0.3",
+            "version": __version__,
             "port": cfg.port,
             "has_api_key": bool(cfg.bailian_api_key),
         }
