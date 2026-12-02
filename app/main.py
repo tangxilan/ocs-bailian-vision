@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .bailian_client import BailianClient
-from .config import BASE_DIR, ConfigManager
+from .config import ConfigManager, RESOURCE_DIR
 from .database import QuestionBankDB, compute_cache_key
 from .image_processor import clean_sentinel, prepare_question_images
 from .ocs_adapter import (
@@ -25,7 +25,7 @@ from .ocs_adapter import (
 )
 
 
-WEB_DIR = BASE_DIR / "web"
+WEB_DIR = RESOURCE_DIR / "web"
 
 
 class EventBus:

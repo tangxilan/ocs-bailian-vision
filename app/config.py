@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -11,8 +12,48 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_DATA_DIR = BASE_DIR / "data"
+def _is_frozen() -> bool:
+    return bool(getattr(sys, "frozen", False))
+
+
+RESOURCE_DIR = (
+    Path(sys._MEIPASS)
+    if _is_frozen() and hasattr(sys, "_MEIPASS")
+    else Path(__file__).resolve().parent.parent
+)
+RUNTIME_DIR = (
+    Path(sys.executable).resolve().parent
+    if _is_frozen()
+    else Path(__file__).resolve().parent.parent
+)
+BASE_DIR = RESOURCE_DIR
+
+
+def resolve_default_data_dir(
+    runtime_dir: Path | None = None,
+    local_app_data: str | None = None,
+) -> Path:
+    """Prefer portable ./data next to executable; fall back to LocalAppData if unwritable."""
+    base = runtime_dir if runtime_dir is not None else RUNTIME_DIR
+    portable_dir = base / "data"
+    try:
+        portable_dir.mkdir(parents=True, exist_ok=True)
+        probe = portable_dir / ".write_probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return portable_dir
+    except OSError:
+        app_data = (
+            local_app_data
+            if local_app_data is not None
+            else (os.environ.get("LOCALAPPDATA") or str(Path.home()))
+        )
+        fallback = Path(app_data) / "OCS-Bailian-Vision" / "data"
+        fallback.mkdir(parents=True, exist_ok=True)
+        return fallback
+
+
+DEFAULT_DATA_DIR = resolve_default_data_dir()
 
 
 def mask_secret(secret: str) -> str:

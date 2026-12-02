@@ -36,7 +36,13 @@
 
 ## 快速使用
 
-### 1. 启动软件
+### 方式一：直接下载 EXE（推荐，免安装 Python）
+1. 前往本仓库 [Releases 页面](https://github.com/tangxilan/ocs-bailian-vision/releases) 下载 `OCS-Bailian-Vision.exe`。
+2. 放到单独文件夹中直接双击运行，程序会自动在同级 `data/` 目录保存配置和本地题库，并弹出桌面控制台窗口（默认 `http://127.0.0.1:8765`）。
+
+> 若需本地重新打包单文件 EXE，可直接运行 `build_exe.bat`，产物输出在 `dist/OCS-Bailian-Vision.exe`。
+
+### 方式二：源码运行
 双击运行 **`启动软件.bat`**（首次运行会自动创建 `.venv` 并安装依赖），启动后会自动弹出桌面控制窗口（默认 `http://127.0.0.1:8765`）。
 
 也可以在命令行运行：

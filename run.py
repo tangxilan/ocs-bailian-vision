@@ -1,4 +1,4 @@
-"""Desktop-style launcher for OCS Bailian Vision server."""
+"""Desktop-style launcher for OCS Bailian Vision server (source & PyInstaller EXE)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,16 @@ import webbrowser
 
 import uvicorn
 
-from app.config import ConfigManager
+from app.config import ConfigManager, DEFAULT_DATA_DIR
+from app.main import app as fastapi_app
+
+
+def _ensure_std_streams() -> None:
+    """Guard against None stdout/stderr in frozen windowed environments."""
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
 
 def _open_app_window(url: str) -> None:
@@ -51,6 +60,7 @@ def _open_app_window(url: str) -> None:
 
 
 def main() -> None:
+    _ensure_std_streams()
     cfg = ConfigManager().get()
     parser = argparse.ArgumentParser(description="OCS 百炼图文题库服务")
     parser.add_argument("--host", default=cfg.host, help="监听地址")
@@ -64,11 +74,12 @@ def main() -> None:
 
     url = f"http://127.0.0.1:{args.port}"
     print(f"[OCS 百炼图文题库] 正在启动服务: {url}")
+    print(f"[OCS 百炼图文题库] 数据目录: {DEFAULT_DATA_DIR}")
     if not args.no_browser:
         threading.Thread(target=_open_app_window, args=(url,), daemon=True).start()
 
     uvicorn.run(
-        "app.main:app",
+        fastapi_app,
         host=args.host,
         port=args.port,
         log_level="info",

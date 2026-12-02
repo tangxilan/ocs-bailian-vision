@@ -4,6 +4,10 @@ data/
 *.db-wal
 *.db-shm
 
+# PyInstaller build artifacts
+build/
+dist/
+
 # Python virtualenv & caches
 .venv/
 venv/

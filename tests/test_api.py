@@ -157,3 +157,37 @@ def test_questions_crud_and_config_masking(tmp_path: Path):
     del_res = client.delete(f"/api/questions/{q_id}")
     assert del_res.status_code == 200
     assert client.get("/api/questions").json()["total"] == 0
+
+
+def test_resolve_default_data_dir_portable_and_fallback(tmp_path: Path, monkeypatch):
+    from app.config import resolve_default_data_dir
+
+    # Writable runtime_dir should use <runtime_dir>/data
+    portable = resolve_default_data_dir(runtime_dir=tmp_path)
+    assert portable == tmp_path / "data"
+    assert portable.exists()
+
+    # Unwritable runtime_dir should fall back to LocalAppData/OCS-Bailian-Vision/data
+    fallback_root = tmp_path / "local_app_data"
+
+    def _fail_mkdir(self, *args, **kwargs):
+        raise PermissionError("read-only dir")
+
+    monkeypatch.setattr(Path, "mkdir", _fail_mkdir, raising=True)
+    # Restore Path.mkdir for fallback path by testing via a read-only probe error on write_text instead
+    monkeypatch.undo()
+
+    orig_write_text = Path.write_text
+
+    def _fail_probe(self, *args, **kwargs):
+        if self.name == ".write_probe":
+            raise PermissionError("cannot write next to exe")
+        return orig_write_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", _fail_probe, raising=True)
+    fallback = resolve_default_data_dir(
+        runtime_dir=tmp_path / "readonly",
+        local_app_data=str(fallback_root),
+    )
+    assert fallback == fallback_root / "OCS-Bailian-Vision" / "data"
+    assert fallback.exists()
