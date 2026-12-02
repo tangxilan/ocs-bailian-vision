@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from PIL import Image, ImageDraw
@@ -15,6 +16,45 @@ from PIL import Image, ImageDraw
 from .answer_parser import build_prompts, parse_and_normalize_answer
 from .config import AppConfig
 from .image_processor import ProcessedImage
+
+_VISION_HINT_KEYWORDS = (
+    "qwen4",
+    "qwen3.8",
+    "qwen3.7",
+    "qwen3.5",
+    "vl",
+    "omni",
+    "ocr",
+    "qvq",
+    "gui",
+)
+_FLAGSHIP_PRIORITY = (
+    "qwen4-max",
+    "qwen3.7-plus",
+    "qwen3.8-flash",
+    "qwen3.5-plus",
+    "qwen3-vl-plus",
+    "qwen3.8-omni-flash",
+    "qwen3.5-ocr",
+    "qwen-vl-max",
+    "qwen-vl-plus",
+    "qwen-plus",
+)
+
+
+def _is_vision_hint(model_id: str) -> bool:
+    low = model_id.lower()
+    return any(kw in low for kw in _VISION_HINT_KEYWORDS)
+
+
+def _model_sort_key(item: dict[str, Any]) -> tuple[int, int, str]:
+    mid = item["id"]
+    low = mid.lower()
+    if low in _FLAGSHIP_PRIORITY:
+        return (0, _FLAGSHIP_PRIORITY.index(low), low)
+    if low.startswith("qwen"):
+        return (1, 0 if item.get("vision_hint") else 1, low)
+    return (2, 0, low)
 
 
 @dataclass
@@ -136,7 +176,7 @@ class BailianClient:
         use_vision = bool(images) or config.use_vision_for_all
         model = (config.vision_model if use_vision else config.text_model).strip()
         if not model:
-            model = "qwen-vl-max" if use_vision else "qwen-plus"
+            model = "qwen3.7-plus" if use_vision else "qwen3.8-flash"
 
         system_prompt, user_prompt = build_prompts(
             q_type=q_type,
@@ -191,7 +231,7 @@ class BailianClient:
         # Text model test
         t0 = time.perf_counter()
         text_payload = {
-            "model": config.text_model or "qwen-plus",
+            "model": config.text_model or "qwen3.8-flash",
             "messages": [{"role": "user", "content": "请只回复：OK"}],
             "temperature": 0.0,
             "max_tokens": 32,
@@ -207,7 +247,7 @@ class BailianClient:
             t1 = time.perf_counter()
             png_url = _create_test_png_data_url()
             vision_payload = {
-                "model": config.vision_model or "qwen-vl-max",
+                "model": config.vision_model or "qwen3.7-plus",
                 "messages": [
                     {
                         "role": "user",
@@ -229,3 +269,79 @@ class BailianClient:
 
         result["ok"] = True
         return result
+
+    async def _fetch_models_json(
+        self, config: AppConfig, url: str
+    ) -> dict[str, Any]:
+        headers = {"Authorization": f"Bearer {config.bailian_api_key}"}
+        async with httpx.AsyncClient(timeout=config.timeout_seconds) as client:
+            resp = await client.get(url, headers=headers)
+            if resp.status_code >= 400:
+                raise RuntimeError(
+                    f"拉取模型列表失败 ({resp.status_code}): {resp.text[:300]}"
+                )
+            return resp.json()
+
+    @staticmethod
+    def _extract_models_from_payload(payload: dict[str, Any]) -> list[dict[str, Any]]:
+        raw_items: list[Any] = []
+        if isinstance(payload.get("data"), list):
+            raw_items = payload["data"]
+        elif isinstance(payload.get("models"), list):
+            raw_items = payload["models"]
+        elif isinstance(payload.get("output"), dict) and isinstance(
+            payload["output"].get("models"), list
+        ):
+            raw_items = payload["output"]["models"]
+
+        seen: set[str] = set()
+        normalized: list[dict[str, Any]] = []
+        for entry in raw_items:
+            if not isinstance(entry, dict):
+                continue
+            mid = str(entry.get("id") or entry.get("model") or "").strip()
+            if not mid or mid in seen:
+                continue
+            seen.add(mid)
+            owned_by = str(
+                entry.get("owned_by") or entry.get("provider") or "aliyun"
+            ).strip()
+            normalized.append(
+                {
+                    "id": mid,
+                    "owned_by": owned_by,
+                    "vision_hint": _is_vision_hint(mid),
+                }
+            )
+        normalized.sort(key=_model_sort_key)
+        return normalized
+
+    async def list_models(self, config: AppConfig) -> list[dict[str, Any]]:
+        """Fetch available models from Bailian OpenAI-compatible or Model Studio API."""
+        if not config.bailian_api_key:
+            raise ValueError("未配置阿里云百炼 API Key，请先填写 API Key。")
+
+        base_url = (
+            config.bailian_base_url
+            or "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        ).rstrip("/")
+        parsed = urlparse(base_url)
+        origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else ""
+
+        candidates = [f"{base_url}/models"]
+        if origin:
+            candidates.append(f"{origin}/api/v1/models?page_size=100")
+
+        last_err: Exception | None = None
+        for url in candidates:
+            try:
+                data = await self._fetch_models_json(config, url)
+                models = self._extract_models_from_payload(data)
+                if models:
+                    return models
+            except Exception as exc:
+                last_err = exc
+
+        if last_err:
+            raise RuntimeError(str(last_err))
+        raise RuntimeError("未能从百炼接口获取到可用模型列表，请检查 Base URL 与 API Key 地域是否匹配。")

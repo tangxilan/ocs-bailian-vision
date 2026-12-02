@@ -52,8 +52,8 @@
 
 ### 2. 配置阿里云百炼 API Key
 1. 打开界面左侧 **「百炼配置」**。
-2. 填入你的百炼 API Key（`sk-...`）。
-3. 视觉模型推荐 `qwen-vl-max`（或 `qwen-vl-plus`、`qwen2.5-vl-72b-instruct`、`qwen3-vl-plus`），纯文本模型推荐 `qwen-plus`（或 `qwen-max`、`qwen-turbo`）。
+2. 填入你的百炼 API Key（`sk-...`）。如需使用百炼业务空间专用域名，可点击快捷模板并替换 `{WorkspaceId}`。
+3. 默认视觉/多模态模型为 `qwen3.7-plus`（也可选择 `qwen4-max`、`qwen3.8-flash`、`qwen3.5-plus`、`qwen3-vl-plus`、`qwen-vl-max`），纯文本模型默认为 `qwen3.8-flash`。还可点击 **「拉取账号可用模型」** 直接查看当前 Key 在该地域已开通的所有模型并一键设为视觉/文本模型。
 4. 点击 **「保存配置」**，再点击 **「一键测试连通性 (文本+识图)」** 确认两者均返回成功。
 
 ### 3. 配置 OCS Desktop / OCS 脚本

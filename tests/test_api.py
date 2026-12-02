@@ -37,6 +37,17 @@ class FakeBailianClient(BailianClient):
             "usage": {"prompt_tokens": 120, "completion_tokens": 25},
         }
 
+    async def _fetch_models_json(self, config, url: str):
+        return {
+            "data": [
+                {"id": "deepseek-v3", "owned_by": "deepseek"},
+                {"id": "qwen3.8-flash", "owned_by": "aliyun"},
+                {"id": "qwen4-max", "owned_by": "aliyun"},
+                {"id": "qwen3.7-plus", "owned_by": "aliyun"},
+                {"id": "qwen3-vl-plus", "owned_by": "aliyun"},
+            ]
+        }
+
 
 def _make_test_client(tmp_path: Path):
     fake = FakeBailianClient()
@@ -191,3 +202,32 @@ def test_resolve_default_data_dir_portable_and_fallback(tmp_path: Path, monkeypa
     )
     assert fallback == fallback_root / "OCS-Bailian-Vision" / "data"
     assert fallback.exists()
+
+
+def test_default_models_and_list_models_endpoint(tmp_path: Path):
+    client, _ = _make_test_client(tmp_path)
+
+    cfg = client.get("/api/config").json()
+    assert cfg["vision_model"] == "qwen3.7-plus"
+    assert cfg["text_model"] == "qwen3.8-flash"
+
+    # Without API key should return HTTP 400 with clear error
+    err_res = client.post("/api/config/models", json={})
+    assert err_res.status_code == 400
+    assert err_res.json()["ok"] is False
+
+    # With API key should return sorted models with vision_hint tags
+    ok_res = client.post(
+        "/api/config/models",
+        json={"bailian_api_key": "sk-test-key-1234"},
+    )
+    assert ok_res.status_code == 200
+    body = ok_res.json()
+    assert body["ok"] is True
+    assert body["count"] == 5
+    ids = [m["id"] for m in body["models"]]
+    assert ids[:4] == ["qwen4-max", "qwen3.7-plus", "qwen3.8-flash", "qwen3-vl-plus"]
+    vision_map = {m["id"]: m["vision_hint"] for m in body["models"]}
+    assert vision_map["qwen4-max"] is True
+    assert vision_map["qwen3.7-plus"] is True
+    assert vision_map["deepseek-v3"] is False

@@ -81,8 +81,8 @@ class AppConfig(BaseModel):
     bailian_base_url: str = Field(
         default="https://dashscope.aliyuncs.com/compatible-mode/v1"
     )
-    vision_model: str = Field(default="qwen-vl-max")
-    text_model: str = Field(default="qwen-plus")
+    vision_model: str = Field(default="qwen3.7-plus")
+    text_model: str = Field(default="qwen3.8-flash")
     use_vision_for_all: bool = Field(default=False)
 
     temperature: float = Field(default=0.1, ge=0.0, le=2.0)

@@ -80,6 +80,11 @@ class TestConnectionPayload(BaseModel):
     test_vision: bool = True
 
 
+class ListModelsPayload(BaseModel):
+    bailian_api_key: str | None = None
+    bailian_base_url: str | None = None
+
+
 def _check_query_auth(request: Request, api_token: str) -> None:
     if not api_token:
         return
@@ -103,7 +108,7 @@ def create_app(
     client = bailian_client or BailianClient(max_concurrency=cfg_mgr.get().max_concurrency)
     bus = EventBus()
 
-    app = FastAPI(title="OCS 百炼图文题库", version="1.0.0")
+    app = FastAPI(title="OCS 百炼图文题库", version="1.0.1")
     app.state.cfg_mgr = cfg_mgr
     app.state.db = db
     app.state.bailian_client = client
@@ -132,7 +137,7 @@ def create_app(
         cfg = cfg_mgr.get()
         return {
             "status": "ok",
-            "version": "1.0.0",
+            "version": "1.0.1",
             "port": cfg.port,
             "has_api_key": bool(cfg.bailian_api_key),
         }
@@ -429,6 +434,23 @@ def create_app(
         try:
             res = await client.test_connection(cfg, test_vision=payload.test_vision)
             return res
+        except Exception as exc:
+            return JSONResponse(
+                status_code=400,
+                content={"ok": False, "error": str(exc)},
+            )
+
+    @app.post("/api/config/models")
+    async def list_models(payload: ListModelsPayload = Body(default_factory=ListModelsPayload)):
+        cfg = cfg_mgr.get()
+        if payload.bailian_api_key and "****" not in payload.bailian_api_key:
+            cfg.bailian_api_key = payload.bailian_api_key.strip()
+        if payload.bailian_base_url:
+            cfg.bailian_base_url = payload.bailian_base_url.strip().rstrip("/")
+
+        try:
+            models = await client.list_models(cfg)
+            return {"ok": True, "count": len(models), "models": models}
         except Exception as exc:
             return JSONResponse(
                 status_code=400,

@@ -142,12 +142,24 @@
             <p>配置百炼 API Key、视觉/文本模型以及针对网课公式图/小图的增强策略</p>
           </div>
           <div class="header-actions">
+            <button class="btn btn-secondary" id="fetchModelsBtn">拉取账号可用模型</button>
             <button class="btn btn-secondary" id="testBailianBtn">一键测试连通性 (文本+识图)</button>
             <button class="btn btn-primary" id="saveConfigBtn">保存配置</button>
           </div>
         </header>
 
         <div id="testResultBanner" class="banner hidden"></div>
+
+        <div id="fetchedModelsPanel" class="card models-picker hidden">
+          <div class="card-header">
+            <h2>账号可用模型列表 (<span id="fetchedModelsCount">0</span>)</h2>
+            <div class="header-actions">
+              <input type="text" id="fetchedModelsFilter" class="input" style="width:220px;padding:6px 10px;" placeholder="搜索模型 ID，如 qwen4 / vl" />
+              <button type="button" class="btn btn-secondary btn-sm" id="closeModelsPanelBtn">收起</button>
+            </div>
+          </div>
+          <div id="fetchedModelsList" class="models-picker-list"></div>
+        </div>
 
         <form id="configForm" class="config-grid">
           <div class="card">
@@ -164,31 +176,37 @@
             <div class="form-group">
               <label>百炼 Base URL (兼容 OpenAI 模式)</label>
               <div class="preset-row">
-                <button type="button" class="chip" data-baseurl="https://dashscope.aliyuncs.com/compatible-mode/v1">华北2 (北京)</button>
+                <button type="button" class="chip" data-baseurl="https://dashscope.aliyuncs.com/compatible-mode/v1">华北2 (公共)</button>
                 <button type="button" class="chip" data-baseurl="https://dashscope-intl.aliyuncs.com/compatible-mode/v1">新加坡 (国际)</button>
+                <button type="button" class="chip" data-baseurl="https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1">华北2 (业务空间)</button>
+                <button type="button" class="chip" data-baseurl="https://{WorkspaceId}.cn-hongkong.maas.aliyuncs.com/compatible-mode/v1">中国香港 (业务空间)</button>
               </div>
               <input type="text" id="cfgBaseUrl" class="input" />
+              <small class="hint">若使用业务空间专用域名，请将 <code>{WorkspaceId}</code> 替换为百炼控制台中的业务空间 ID。</small>
             </div>
 
             <div class="form-group">
               <label>视觉识图模型 (题目含图片时自动启用)</label>
               <div class="preset-row">
-                <button type="button" class="chip" data-vision="qwen-vl-max">qwen-vl-max</button>
-                <button type="button" class="chip" data-vision="qwen-vl-plus">qwen-vl-plus</button>
-                <button type="button" class="chip" data-vision="qwen2.5-vl-72b-instruct">qwen2.5-vl-72b-instruct</button>
+                <button type="button" class="chip" data-vision="qwen3.7-plus">qwen3.7-plus</button>
+                <button type="button" class="chip" data-vision="qwen4-max">qwen4-max</button>
+                <button type="button" class="chip" data-vision="qwen3.8-flash">qwen3.8-flash</button>
+                <button type="button" class="chip" data-vision="qwen3.5-plus">qwen3.5-plus</button>
                 <button type="button" class="chip" data-vision="qwen3-vl-plus">qwen3-vl-plus</button>
-                <button type="button" class="chip" data-vision="qvq-max">qvq-max</button>
+                <button type="button" class="chip" data-vision="qwen-vl-max">qwen-vl-max</button>
               </div>
               <input type="text" id="cfgVisionModel" class="input" />
+              <small class="hint"><code>qwen4-max</code> / <code>qwen3.7-plus</code> / <code>qwen3.8-flash</code> / <code>qwen3.5-plus</code> 均已原生支持多模态识图。</small>
             </div>
 
             <div class="form-group">
               <label>纯文本模型 (题目无图片时自动启用，省钱更快)</label>
               <div class="preset-row">
+                <button type="button" class="chip" data-text="qwen3.8-flash">qwen3.8-flash</button>
+                <button type="button" class="chip" data-text="qwen3.7-plus">qwen3.7-plus</button>
+                <button type="button" class="chip" data-text="qwen4-max">qwen4-max</button>
+                <button type="button" class="chip" data-text="qwen3.5-plus">qwen3.5-plus</button>
                 <button type="button" class="chip" data-text="qwen-plus">qwen-plus</button>
-                <button type="button" class="chip" data-text="qwen-max">qwen-max</button>
-                <button type="button" class="chip" data-text="qwen-turbo">qwen-turbo</button>
-                <button type="button" class="chip" data-text="qwen3-max">qwen3-max</button>
                 <button type="button" class="chip" data-text="deepseek-v3">deepseek-v3</button>
               </div>
               <input type="text" id="cfgTextModel" class="input" />

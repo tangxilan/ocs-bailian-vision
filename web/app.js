@@ -5,6 +5,7 @@ const state = {
   bankSearch: "",
   pgImages: [],
   ocsJsonText: "",
+  fetchedModels: [],
 };
 
 const TYPE_NAMES = {
@@ -383,8 +384,8 @@ async function loadConfig() {
     const cfg = await apiFetch("/api/config");
     $("cfgApiKey").value = cfg.bailian_api_key || "";
     $("cfgBaseUrl").value = cfg.bailian_base_url || "";
-    $("cfgVisionModel").value = cfg.vision_model || "qwen-vl-max";
-    $("cfgTextModel").value = cfg.text_model || "qwen-plus";
+    $("cfgVisionModel").value = cfg.vision_model || "qwen3.7-plus";
+    $("cfgTextModel").value = cfg.text_model || "qwen3.8-flash";
     $("cfgUseVisionAll").checked = !!cfg.use_vision_for_all;
     $("cfgWhiteBg").checked = !!cfg.white_bg_for_transparent;
     $("cfgAutoDownload").checked = !!cfg.auto_download_image_urls;
@@ -485,6 +486,76 @@ $("testBailianBtn").addEventListener("click", async () => {
     banner.textContent = `测试失败：${err.message}`;
   }
 });
+
+function renderFetchedModels() {
+  const filterText = ($("fetchedModelsFilter").value || "").trim().toLowerCase();
+  const list = $("fetchedModelsList");
+  const filtered = state.fetchedModels.filter((m) =>
+    m.id.toLowerCase().includes(filterText) ||
+    (m.owned_by || "").toLowerCase().includes(filterText)
+  );
+  $("fetchedModelsCount").textContent = String(filtered.length);
+  list.innerHTML = "";
+  if (!filtered.length) {
+    list.innerHTML = `<div class="empty-state">没有匹配的模型</div>`;
+    return;
+  }
+  filtered.forEach((m) => {
+    const row = document.createElement("div");
+    row.className = "model-row";
+    row.innerHTML = `
+      <div class="model-row-info">
+        <span class="model-row-id">${escapeHtml(m.id)}</span>
+        ${m.vision_hint ? `<span class="badge badge-vision">多模态</span>` : ""}
+        <span class="muted">${escapeHtml(m.owned_by || "")}</span>
+      </div>
+      <div class="model-row-actions">
+        <button type="button" class="btn btn-secondary btn-sm set-vision-btn">设为视觉</button>
+        <button type="button" class="btn btn-secondary btn-sm set-text-btn">设为文本</button>
+      </div>
+    `;
+    row.querySelector(".set-vision-btn").onclick = () => {
+      $("cfgVisionModel").value = m.id;
+      toast(`已将视觉模型设为 ${m.id}（请记得点击保存配置）`, "ok");
+    };
+    row.querySelector(".set-text-btn").onclick = () => {
+      $("cfgTextModel").value = m.id;
+      toast(`已将文本模型设为 ${m.id}（请记得点击保存配置）`, "ok");
+    };
+    list.appendChild(row);
+  });
+}
+
+$("fetchModelsBtn").addEventListener("click", async () => {
+  const btn = $("fetchModelsBtn");
+  btn.disabled = true;
+  btn.textContent = "拉取中...";
+  try {
+    const res = await apiFetch("/api/config/models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        bailian_api_key: $("cfgApiKey").value.trim(),
+        bailian_base_url: $("cfgBaseUrl").value.trim(),
+      }),
+    });
+    state.fetchedModels = res.models || [];
+    $("fetchedModelsFilter").value = "";
+    renderFetchedModels();
+    $("fetchedModelsPanel").classList.remove("hidden");
+    toast(`已拉取 ${state.fetchedModels.length} 个可用模型`, "ok");
+  } catch (err) {
+    toast(`拉取模型失败：${err.message}`, "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "拉取账号可用模型";
+  }
+});
+
+$("fetchedModelsFilter").addEventListener("input", renderFetchedModels);
+$("closeModelsPanelBtn").addEventListener("click", () =>
+  $("fetchedModelsPanel").classList.add("hidden")
+);
 
 /* ---------- OCS Config ---------- */
 async function loadOcsConfig() {
