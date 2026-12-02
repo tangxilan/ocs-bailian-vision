@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi import Body, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -161,7 +161,7 @@ def create_app(
             except asyncio.CancelledError:
                 pass
 
-    app = FastAPI(title="OCS 百炼图文题库", version="1.0.2", lifespan=lifespan)
+    app = FastAPI(title="OCS 百炼图文题库", version="1.0.3", lifespan=lifespan)
     app.state.cfg_mgr = cfg_mgr
     app.state.db = db
     app.state.bailian_client = client
@@ -191,7 +191,7 @@ def create_app(
         cfg = cfg_mgr.get()
         return {
             "status": "ok",
-            "version": "1.0.2",
+            "version": "1.0.3",
             "port": cfg.port,
             "has_api_key": bool(cfg.bailian_api_key),
         }
@@ -349,6 +349,21 @@ def create_app(
         request: Request, body: dict[str, Any] = Body(default_factory=dict)
     ):
         return await _handle_query(request, body)
+
+    @app.head("/api/query")
+    @app.head("/query")
+    @app.head("/search")
+    async def query_probe_head():
+        return Response(status_code=200)
+
+    @app.get("/api/query")
+    @app.get("/query")
+    @app.get("/search")
+    async def query_get_or_probe(request: Request):
+        params = dict(request.query_params)
+        if params.get("title") or params.get("question"):
+            return await _handle_query(request, params)
+        return {"code": 1, "status": "ok", "msg": "OCS Bailian Vision ready"}
 
     @app.get("/api/events")
     async def events(request: Request):

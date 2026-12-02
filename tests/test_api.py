@@ -260,3 +260,20 @@ def test_models_status_and_auto_sync_endpoint(tmp_path: Path):
     assert data["config"]["text_model"] == "qwen4-max"
     assert data["config"]["auto_model_strategy"] == "quality"
     assert (tmp_path / "models_cache.json").exists()
+
+
+def test_ocs_connectivity_probe_head_and_get(tmp_path: Path):
+    client, fake = _make_test_client(tmp_path)
+
+    for path in ("/api/query", "/query", "/search"):
+        h_res = client.head(f"{path}?t=1796220124428")
+        assert h_res.status_code == 200
+
+        g_res = client.get(f"{path}?t=1796220124428")
+        assert g_res.status_code == 200
+        assert g_res.json()["code"] == 1
+        assert g_res.json()["status"] == "ok"
+
+    # Probes must not call Bailian or pollute query logs
+    assert len(fake.calls) == 0
+    assert len(client.get("/api/logs").json()["items"]) == 0
