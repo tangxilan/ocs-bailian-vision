@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from .bailian_client import BailianClient
 from .config import ConfigManager, RESOURCE_DIR
 from .database import QuestionBankDB, compute_cache_key
 from .image_processor import clean_sentinel, prepare_question_images
+from .model_registry import ModelRegistry
 from .ocs_adapter import (
     build_ocs_wrapper_config,
     normalize_options_text,
@@ -85,6 +87,13 @@ class ListModelsPayload(BaseModel):
     bailian_base_url: str | None = None
 
 
+class SyncModelsPayload(BaseModel):
+    bailian_api_key: str | None = None
+    bailian_base_url: str | None = None
+    strategy: str | None = None
+    apply: bool | None = None
+
+
 def _check_query_auth(request: Request, api_token: str) -> None:
     if not api_token:
         return
@@ -106,12 +115,57 @@ def create_app(
     cfg_mgr = ConfigManager(config_path=config_path)
     db = QuestionBankDB(db_path=db_path)
     client = bailian_client or BailianClient(max_concurrency=cfg_mgr.get().max_concurrency)
+    cache_path = (db_path.parent / "models_cache.json") if db_path else None
+    model_registry = ModelRegistry(cache_path=cache_path)
     bus = EventBus()
 
-    app = FastAPI(title="OCS 百炼图文题库", version="1.0.1")
+    async def _run_auto_sync(force: bool = False) -> None:
+        cfg = cfg_mgr.get()
+        if not cfg.auto_fetch_models or not cfg.bailian_api_key:
+            return
+        try:
+            snap = await model_registry.sync(cfg, client, force=force)
+            if cfg.auto_select_latest_models and snap.get("recommended"):
+                rec = snap["recommended"]
+                cfg_mgr.update(
+                    {
+                        "vision_model": rec["vision_model"],
+                        "text_model": rec["text_model"],
+                    }
+                )
+        except Exception:
+            pass
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        stop_event = asyncio.Event()
+
+        async def _auto_loop():
+            await asyncio.sleep(0.5)
+            await _run_auto_sync(force=False)
+            while not stop_event.is_set():
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=3600.0)
+                    break
+                except asyncio.TimeoutError:
+                    await _run_auto_sync(force=False)
+
+        bg_task = asyncio.create_task(_auto_loop())
+        try:
+            yield
+        finally:
+            stop_event.set()
+            bg_task.cancel()
+            try:
+                await bg_task
+            except asyncio.CancelledError:
+                pass
+
+    app = FastAPI(title="OCS 百炼图文题库", version="1.0.2", lifespan=lifespan)
     app.state.cfg_mgr = cfg_mgr
     app.state.db = db
     app.state.bailian_client = client
+    app.state.model_registry = model_registry
     app.state.bus = bus
 
     app.add_middleware(
@@ -137,7 +191,7 @@ def create_app(
         cfg = cfg_mgr.get()
         return {
             "status": "ok",
-            "version": "1.0.1",
+            "version": "1.0.2",
             "port": cfg.port,
             "has_api_key": bool(cfg.bailian_api_key),
         }
@@ -416,8 +470,61 @@ def create_app(
 
     @app.put("/api/config")
     async def update_config(patch: dict[str, Any] = Body(default_factory=dict)):
-        cfg_mgr.update(patch)
+        prev_cfg = cfg_mgr.get()
+        updated = cfg_mgr.update(patch)
+        if (
+            updated.auto_fetch_models
+            and updated.bailian_api_key
+            and (
+                updated.bailian_api_key != prev_cfg.bailian_api_key
+                or updated.bailian_base_url != prev_cfg.bailian_base_url
+            )
+        ):
+            asyncio.create_task(_run_auto_sync(force=True))
         return {"ok": True, "config": cfg_mgr.get_public_dict()}
+
+    @app.get("/api/models/status")
+    async def get_models_status():
+        cfg = cfg_mgr.get()
+        return model_registry.get_snapshot(cfg.auto_model_strategy)
+
+    @app.post("/api/models/sync")
+    async def sync_models(payload: SyncModelsPayload = Body(default_factory=SyncModelsPayload)):
+        cfg = cfg_mgr.get()
+        if payload.bailian_api_key and "****" not in payload.bailian_api_key:
+            cfg.bailian_api_key = payload.bailian_api_key.strip()
+        if payload.bailian_base_url:
+            cfg.bailian_base_url = payload.bailian_base_url.strip().rstrip("/")
+        if payload.strategy in ("balanced", "quality", "speed"):
+            cfg.auto_model_strategy = payload.strategy
+
+        try:
+            snap = await model_registry.sync(cfg, client, force=True)
+            should_apply = (
+                payload.apply
+                if payload.apply is not None
+                else cfg.auto_select_latest_models
+            )
+            if should_apply and snap.get("recommended"):
+                rec = snap["recommended"]
+                patch: dict[str, Any] = {
+                    "vision_model": rec["vision_model"],
+                    "text_model": rec["text_model"],
+                }
+                if payload.strategy in ("balanced", "quality", "speed"):
+                    patch["auto_model_strategy"] = payload.strategy
+                cfg_mgr.update(patch)
+            return {
+                "ok": True,
+                "applied": bool(should_apply),
+                "snapshot": snap,
+                "config": cfg_mgr.get_public_dict(),
+            }
+        except Exception as exc:
+            return JSONResponse(
+                status_code=400,
+                content={"ok": False, "error": str(exc)},
+            )
 
     @app.post("/api/config/test")
     async def test_config(payload: TestConnectionPayload = Body(default_factory=TestConnectionPayload)):

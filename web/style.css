@@ -789,3 +789,25 @@ code {
   gap: 6px;
   flex-shrink: 0;
 }
+
+/* Auto Model Discovery Box */
+.auto-model-box {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+
+.auto-model-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.sync-meta-bar {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}

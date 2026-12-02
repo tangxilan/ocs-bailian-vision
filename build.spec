@@ -28,6 +28,7 @@ a = Analysis(
         'app.bailian_client',
         'app.answer_parser',
         'app.ocs_adapter',
+        'app.model_registry',
     ],
     hookspath=[],
     hooksconfig={},

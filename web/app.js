@@ -6,6 +6,7 @@ const state = {
   pgImages: [],
   ocsJsonText: "",
   fetchedModels: [],
+  modelSnapshot: null,
 };
 
 const TYPE_NAMES = {
@@ -378,6 +379,59 @@ $("clearBankBtn").addEventListener("click", async () => {
   toast("题库已清空", "ok");
 });
 
+const SOURCE_LABELS = {
+  bailian_api: "百炼实时接口",
+  openai_compatible: "百炼兼容接口",
+  builtin: "内置基线",
+};
+
+function renderPresetChips(containerId, items, targetInputId) {
+  const row = $(containerId);
+  if (!row) return;
+  row.innerHTML = "";
+  (items || []).forEach((modelId) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chip";
+    btn.textContent = modelId;
+    btn.onclick = () => {
+      $(targetInputId).value = modelId;
+    };
+    row.appendChild(btn);
+  });
+}
+
+function renderModelSnapshot(snap) {
+  if (!snap) return;
+  state.modelSnapshot = snap;
+  renderPresetChips("visionPresetsRow", snap.vision_presets, "cfgVisionModel");
+  renderPresetChips("textPresetsRow", snap.text_presets, "cfgTextModel");
+
+  const badge = $("modelSyncSourceBadge");
+  if (badge) {
+    badge.textContent = SOURCE_LABELS[snap.source] || snap.source || "内置基线";
+  }
+
+  const strat = $("cfgAutoStrategy")?.value || snap.strategy || "balanced";
+  const rec = (snap.recommendations && snap.recommendations[strat]) || snap.recommended || {};
+  const timeText = snap.fetched_at ? `上次同步: ${snap.fetched_at}` : "尚未从账号同步（当前使用内置基线）";
+  const statusEl = $("modelSyncStatus");
+  if (statusEl) {
+    statusEl.innerHTML =
+      `${escapeHtml(timeText)} · 共 ${snap.count ?? 0} 个模型<br/>` +
+      `当前策略推荐 → 视觉: <code>${escapeHtml(rec.vision_model || "")}</code> · 文本: <code>${escapeHtml(rec.text_model || "")}</code>`;
+  }
+}
+
+async function loadModelStatus() {
+  try {
+    const snap = await apiFetch("/api/models/status");
+    renderModelSnapshot(snap);
+  } catch (err) {
+    console.warn("loadModelStatus failed:", err);
+  }
+}
+
 /* ---------- Bailian Config ---------- */
 async function loadConfig() {
   try {
@@ -387,6 +441,9 @@ async function loadConfig() {
     $("cfgVisionModel").value = cfg.vision_model || "qwen3.7-plus";
     $("cfgTextModel").value = cfg.text_model || "qwen3.8-flash";
     $("cfgUseVisionAll").checked = !!cfg.use_vision_for_all;
+    $("cfgAutoFetchModels").checked = cfg.auto_fetch_models !== false;
+    $("cfgAutoSelectLatest").checked = cfg.auto_select_latest_models !== false;
+    $("cfgAutoStrategy").value = cfg.auto_model_strategy || "balanced";
     $("cfgWhiteBg").checked = !!cfg.white_bg_for_transparent;
     $("cfgAutoDownload").checked = !!cfg.auto_download_image_urls;
     $("cfgEnableCache").checked = !!cfg.enable_cache;
@@ -398,6 +455,7 @@ async function loadConfig() {
     $("cfgPort").value = cfg.port ?? 8765;
     $("cfgApiToken").value = cfg.api_token || "";
     $("cfgCustomPrompt").value = cfg.custom_system_prompt || "";
+    await loadModelStatus();
   } catch (err) {
     toast(`读取配置失败: ${err.message}`, "err");
   }
@@ -413,12 +471,19 @@ $("toggleKeyBtn").addEventListener("click", () => {
 document.querySelectorAll("[data-baseurl]").forEach((btn) =>
   btn.addEventListener("click", () => ($("cfgBaseUrl").value = btn.dataset.baseurl))
 );
-document.querySelectorAll("[data-vision]").forEach((btn) =>
-  btn.addEventListener("click", () => ($("cfgVisionModel").value = btn.dataset.vision))
-);
-document.querySelectorAll("[data-text]").forEach((btn) =>
-  btn.addEventListener("click", () => ($("cfgTextModel").value = btn.dataset.text))
-);
+
+$("cfgAutoStrategy").addEventListener("change", () => {
+  if (state.modelSnapshot) {
+    renderModelSnapshot(state.modelSnapshot);
+    const strat = $("cfgAutoStrategy").value;
+    const rec = state.modelSnapshot.recommendations?.[strat];
+    if ($("cfgAutoSelectLatest").checked && rec) {
+      $("cfgVisionModel").value = rec.vision_model;
+      $("cfgTextModel").value = rec.text_model;
+      toast(`已按策略预选: 视觉 ${rec.vision_model} / 文本 ${rec.text_model}`, "info");
+    }
+  }
+});
 
 function collectConfigPatch() {
   return {
@@ -427,6 +492,9 @@ function collectConfigPatch() {
     vision_model: $("cfgVisionModel").value.trim(),
     text_model: $("cfgTextModel").value.trim(),
     use_vision_for_all: $("cfgUseVisionAll").checked,
+    auto_fetch_models: $("cfgAutoFetchModels").checked,
+    auto_select_latest_models: $("cfgAutoSelectLatest").checked,
+    auto_model_strategy: $("cfgAutoStrategy").value,
     white_bg_for_transparent: $("cfgWhiteBg").checked,
     auto_download_image_urls: $("cfgAutoDownload").checked,
     enable_cache: $("cfgEnableCache").checked,
@@ -440,6 +508,43 @@ function collectConfigPatch() {
     custom_system_prompt: $("cfgCustomPrompt").value,
   };
 }
+
+$("syncLatestModelsBtn").addEventListener("click", async () => {
+  const btn = $("syncLatestModelsBtn");
+  btn.disabled = true;
+  btn.textContent = "同步中...";
+  try {
+    const res = await apiFetch("/api/models/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        bailian_api_key: $("cfgApiKey").value.trim(),
+        bailian_base_url: $("cfgBaseUrl").value.trim(),
+        strategy: $("cfgAutoStrategy").value,
+        apply: $("cfgAutoSelectLatest").checked,
+      }),
+    });
+    if (res.snapshot) {
+      renderModelSnapshot(res.snapshot);
+      state.fetchedModels = res.snapshot.models || [];
+    }
+    if (res.applied && res.config) {
+      $("cfgVisionModel").value = res.config.vision_model;
+      $("cfgTextModel").value = res.config.text_model;
+      toast(
+        `已同步 ${res.snapshot?.count ?? 0} 个模型并切换为：视觉 ${res.config.vision_model} / 文本 ${res.config.text_model}`,
+        "ok"
+      );
+    } else {
+      toast(`已同步 ${res.snapshot?.count ?? 0} 个最新模型`, "ok");
+    }
+  } catch (err) {
+    toast(`同步失败：${err.message}`, "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "立即同步并更新推荐模型";
+  }
+});
 
 $("saveConfigBtn").addEventListener("click", async () => {
   try {

@@ -85,6 +85,11 @@ class AppConfig(BaseModel):
     text_model: str = Field(default="qwen3.8-flash")
     use_vision_for_all: bool = Field(default=False)
 
+    auto_fetch_models: bool = Field(default=True)
+    auto_select_latest_models: bool = Field(default=True)
+    auto_model_strategy: str = Field(default="balanced")
+    auto_fetch_interval_hours: int = Field(default=12, ge=1, le=168)
+
     temperature: float = Field(default=0.1, ge=0.0, le=2.0)
     max_tokens: int = Field(default=1024, ge=64, le=8192)
     timeout_seconds: float = Field(default=45.0, ge=5.0, le=300.0)

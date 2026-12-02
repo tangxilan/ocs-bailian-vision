@@ -231,3 +231,32 @@ def test_default_models_and_list_models_endpoint(tmp_path: Path):
     assert vision_map["qwen4-max"] is True
     assert vision_map["qwen3.7-plus"] is True
     assert vision_map["deepseek-v3"] is False
+
+
+def test_models_status_and_auto_sync_endpoint(tmp_path: Path):
+    client, _ = _make_test_client(tmp_path)
+
+    status_res = client.get("/api/models/status")
+    assert status_res.status_code == 200
+    snap = status_res.json()
+    assert snap["source"] == "builtin"
+    assert "qwen3.7-plus" in snap["vision_presets"]
+
+    # Sync with apply=True should fetch from FakeBailianClient and update saved models
+    sync_res = client.post(
+        "/api/models/sync",
+        json={
+            "bailian_api_key": "sk-test-key-1234",
+            "strategy": "quality",
+            "apply": True,
+        },
+    )
+    assert sync_res.status_code == 200
+    data = sync_res.json()
+    assert data["ok"] is True
+    assert data["applied"] is True
+    # FakeBailianClient returns qwen4-max as highest version in _fetch_models_json
+    assert data["config"]["vision_model"] == "qwen4-max"
+    assert data["config"]["text_model"] == "qwen4-max"
+    assert data["config"]["auto_model_strategy"] == "quality"
+    assert (tmp_path / "models_cache.json").exists()
