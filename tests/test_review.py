@@ -206,3 +206,104 @@ def test_save_from_log_batch_preserve_and_export(tmp_path: Path):
     assert "# 复习笔记" in md_res.text
     assert "cos(x)" in md_res.text
     assert "1+1=2" in md_res.text
+
+
+def test_subject_classifier_and_auto_save_by_checked_subjects(tmp_path: Path):
+    from app.config import AppConfig
+    from app.subject_classifier import evaluate_auto_save, resolve_question_subject
+
+    # 1. Alias & keyword resolution
+    assert resolve_question_subject("高数", "随便一题") == "高等数学"
+    assert resolve_question_subject("", "求函数极限与偏导数") == "高等数学"
+    assert resolve_question_subject("数据库原理", "B+树索引", custom_subjects=["数据库原理"]) == "数据库原理"
+
+    # 2. Policy evaluation
+    cfg = AppConfig(
+        auto_save_enabled=True,
+        auto_save_all_subjects=False,
+        auto_save_subjects=["高等数学", "数据库原理"],
+        custom_subjects=["数据库原理"],
+    )
+    assert evaluate_auto_save("高等数学", cfg) == (True, "高等数学")
+    assert evaluate_auto_save("大学英语", cfg) == (False, "")
+
+    cfg_all = AppConfig(auto_save_enabled=True, auto_save_all_subjects=True)
+    assert evaluate_auto_save("大学物理", cfg_all) == (True, "大学物理")
+
+
+def test_query_auto_saves_checked_subject_and_retro_collects(tmp_path: Path):
+    class SubjectAwareBailianClient(BailianClient):
+        def __init__(self) -> None:
+            super().__init__(max_concurrency=2)
+            self.replies: list[str] = []
+
+        async def _post_chat_completions(self, config, payload):
+            reply = self.replies.pop(0)
+            return {
+                "model": payload["model"],
+                "choices": [{"message": {"content": reply}}],
+                "usage": {"prompt_tokens": 30, "completion_tokens": 10},
+            }
+
+    fake = SubjectAwareBailianClient()
+    app = create_app(
+        config_path=tmp_path / "config.json",
+        db_path=tmp_path / "bank.db",
+        bailian_client=fake,
+    )
+    client = TestClient(app)
+
+    # Enable auto-save ONLY for 高等数学
+    put_sub = client.put(
+        "/api/review/subjects",
+        json={
+            "auto_save_enabled": True,
+            "auto_save_all_subjects": False,
+            "auto_save_subjects": ["高等数学"],
+        },
+    )
+    assert put_sub.status_code == 200
+    assert put_sub.json()["auto_save_subjects"] == ["高等数学"]
+
+    # Query 1: 高等数学 -> MUST auto-save into review_group="高等数学"
+    fake.replies.append('{"answer": "2x", "analysis": "幂函数求导", "subject": "高数"}')
+    r1 = client.post(
+        "/api/query",
+        json={"type": "completion", "title": "x^2的导数是？"},
+    )
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["subject"] == "高等数学"
+    assert d1["auto_saved"] is True
+
+    # Query 2: 大学英语 -> MUST NOT auto-save
+    fake.replies.append('{"answer": "apple", "analysis": "苹果", "subject": "大学英语"}')
+    r2 = client.post(
+        "/api/query",
+        json={"type": "completion", "title": "苹果的英文单词是？"},
+    )
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2["subject"] == "大学英语"
+    assert d2["auto_saved"] is False
+
+    saved = client.get("/api/questions?saved_only=true").json()
+    assert saved["total"] == 1
+    assert saved["items"][0]["review_group"] == "高等数学"
+
+    # Now user checks 大学英语 too and clicks "整理已有题库"
+    client.put(
+        "/api/review/subjects",
+        json={
+            "auto_save_enabled": True,
+            "auto_save_subjects": ["高等数学", "大学英语"],
+        },
+    )
+    retro = client.post("/api/review/auto-save-existing")
+    assert retro.status_code == 200
+    assert retro.json()["saved"] == 1
+
+    saved_after = client.get("/api/questions?saved_only=true").json()
+    assert saved_after["total"] == 2
+    groups = {it["review_group"] for it in saved_after["items"]}
+    assert groups == {"高等数学", "大学英语"}

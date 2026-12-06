@@ -95,7 +95,11 @@
         <div class="card">
           <div class="card-header">
             <h2>搜题记录流 (SSE 实时推送)</h2>
-            <span class="muted" id="sseStateLabel">实时流已连接</span>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <span class="badge" id="monitorAutoSaveHint">按学科自动收藏：未开启</span>
+              <button type="button" class="btn btn-secondary btn-sm" id="gotoReviewSubjectsBtn">设置学科</button>
+              <span class="muted" id="sseStateLabel">实时流已连接</span>
+            </div>
           </div>
           <div id="logsList" class="logs-list">
             <div class="empty-state">暂无搜题记录。启动 OCS 并配置本软件后，题目与图片会实时出现在这里。</div>
@@ -120,6 +124,34 @@
             <button class="btn btn-danger-ghost" id="clearBankBtn">清空题库</button>
           </div>
         </header>
+
+        <div class="card subject-auto-card">
+          <div class="card-header">
+            <div>
+              <h2 style="margin-bottom:2px;">按学科自动分类收藏</h2>
+              <span class="muted">答题时 AI 会自动识别题目所属学科，勾选以下科目后，对应题目将自动收藏并归类到相应复习分组</span>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="autoSaveExistingBtn">整理已有题库（匹配旧题入本）</button>
+          </div>
+
+          <div class="subject-toggles">
+            <label class="checkbox-label">
+              <input type="checkbox" id="revAutoSaveEnabled" />
+              <span><strong>开启按学科自动收藏</strong></span>
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="revAutoSaveAll" />
+              <span>全部学科都自动收藏（不限科目，按识别结果自动分科归档）</span>
+            </label>
+          </div>
+
+          <div id="subjectCheckGrid" class="subject-check-grid"></div>
+
+          <div class="subject-add-row">
+            <input type="text" id="newSubjectInput" class="input" style="max-width:240px;" placeholder="添加自定义科目，如：数据库原理" />
+            <button type="button" class="btn btn-secondary btn-sm" id="addCustomSubjectBtn">+ 添加并勾选</button>
+          </div>
+        </div>
 
         <div class="toolbar card">
           <input type="text" id="bankSearchInput" class="input" placeholder="搜索题干、选项、答案或笔记..." />
@@ -176,6 +208,34 @@
             <button class="btn btn-secondary" id="reviewExportJsonBtn">导出 JSON</button>
           </div>
         </header>
+
+        <div class="card subject-auto-card">
+          <div class="card-header">
+            <div>
+              <h2 style="margin-bottom:2px;">按学科自动分类收藏</h2>
+              <span class="muted">答题时 AI 会自动识别题目所属学科，勾选以下科目后，对应题目将自动收藏并归类到相应复习分组</span>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="autoSaveExistingBtn">整理已有题库（匹配旧题入本）</button>
+          </div>
+
+          <div class="subject-toggles">
+            <label class="checkbox-label">
+              <input type="checkbox" id="revAutoSaveEnabled" />
+              <span><strong>开启按学科自动收藏</strong></span>
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="revAutoSaveAll" />
+              <span>全部学科都自动收藏（不限科目，按识别结果自动分科归档）</span>
+            </label>
+          </div>
+
+          <div id="subjectCheckGrid" class="subject-check-grid"></div>
+
+          <div class="subject-add-row">
+            <input type="text" id="newSubjectInput" class="input" style="max-width:240px;" placeholder="添加自定义科目，如：数据库原理" />
+            <button type="button" class="btn btn-secondary btn-sm" id="addCustomSubjectBtn">+ 添加并勾选</button>
+          </div>
+        </div>
 
         <div class="toolbar card">
           <input type="text" id="reviewSearchInput" class="input" placeholder="搜索复习本题干、选项或我的笔记..." />

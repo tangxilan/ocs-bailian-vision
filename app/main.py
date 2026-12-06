@@ -28,6 +28,11 @@ from .ocs_adapter import (
     normalize_question_type,
 )
 from .review_exporter import export_review_html, export_review_markdown
+from .subject_classifier import (
+    BUILTIN_SUBJECTS,
+    evaluate_auto_save,
+    resolve_question_subject,
+)
 
 
 WEB_DIR = RESOURCE_DIR / "web"
@@ -113,6 +118,13 @@ class ReviewExportPayload(BaseModel):
     review_group: str = Field(default="")
     format: str = Field(default="html")
     title: str = Field(default="OCS 错题与重点复习讲义")
+
+
+class ReviewSubjectsPayload(BaseModel):
+    auto_save_enabled: bool | None = None
+    auto_save_all_subjects: bool | None = None
+    auto_save_subjects: list[str] | None = None
+    custom_subjects: list[str] | None = None
 
 
 class TestConnectionPayload(BaseModel):
@@ -276,6 +288,22 @@ def create_app(
             cached = db.find_cached(cache_key)
             if cached:
                 latency_ms = int((time.perf_counter() - t0) * 1000)
+                subject = cached.get("subject") or resolve_question_subject(
+                    "", eff_title, eff_options, cfg.custom_subjects
+                )
+                should_auto_save, target_group = evaluate_auto_save(subject, cfg)
+                auto_saved = False
+                if should_auto_save and not cached.get("is_saved"):
+                    db.update_question(
+                        cached["id"],
+                        is_saved=True,
+                        review_group=target_group,
+                        subject=subject,
+                    )
+                    auto_saved = True
+                elif subject and not cached.get("subject"):
+                    db.update_question(cached["id"], subject=subject)
+
                 log_entry = db.add_log(
                     q_type=q_type,
                     title=eff_title,
@@ -288,6 +316,7 @@ def create_app(
                     status="success",
                     latency_ms=latency_ms,
                     question_id=cached.get("id"),
+                    subject=subject,
                 )
                 await bus.publish("query_log", {"log": log_entry, "stats": db.get_stats()})
                 return {
@@ -296,6 +325,8 @@ def create_app(
                     "answer": cached["answer"],
                     "analysis": cached.get("analysis", ""),
                     "model": cached.get("model") or "cache",
+                    "subject": subject,
+                    "auto_saved": auto_saved or bool(cached.get("is_saved")),
                     "cache_hit": True,
                     "image_count": len(processed_images),
                     "latency_ms": latency_ms,
@@ -313,6 +344,7 @@ def create_app(
             if not res.answer:
                 raise RuntimeError("模型未返回有效答案")
 
+            should_auto_save, target_group = evaluate_auto_save(res.subject, cfg)
             saved_q = db.upsert_question(
                 q_type=q_type,
                 title=eff_title,
@@ -325,6 +357,9 @@ def create_app(
                 model=res.model,
                 source="bailian",
                 cache_key=cache_key,
+                is_saved=True if should_auto_save else None,
+                review_group=target_group if should_auto_save else None,
+                subject=res.subject,
             )
 
             latency_ms = int((time.perf_counter() - t0) * 1000)
@@ -342,6 +377,7 @@ def create_app(
                 prompt_tokens=res.prompt_tokens,
                 completion_tokens=res.completion_tokens,
                 question_id=saved_q.get("id"),
+                subject=res.subject,
             )
             await bus.publish("query_log", {"log": log_entry, "stats": db.get_stats()})
             return {
@@ -350,6 +386,8 @@ def create_app(
                 "answer": res.answer,
                 "analysis": res.analysis,
                 "model": res.model,
+                "subject": res.subject,
+                "auto_saved": bool(saved_q.get("is_saved")),
                 "cache_hit": False,
                 "image_count": len(processed_images),
                 "latency_ms": latency_ms,
@@ -566,6 +604,50 @@ def create_app(
     @app.get("/api/review/groups")
     async def list_review_groups():
         return {"groups": db.list_review_groups()}
+
+    @app.get("/api/review/subjects")
+    async def get_review_subjects():
+        cfg = cfg_mgr.get()
+        return {
+            "builtin_subjects": BUILTIN_SUBJECTS,
+            "custom_subjects": cfg.custom_subjects,
+            "auto_save_enabled": cfg.auto_save_enabled,
+            "auto_save_all_subjects": cfg.auto_save_all_subjects,
+            "auto_save_subjects": cfg.auto_save_subjects,
+        }
+
+    @app.put("/api/review/subjects")
+    async def update_review_subjects(payload: ReviewSubjectsPayload):
+        patch: dict[str, Any] = {}
+        if payload.auto_save_enabled is not None:
+            patch["auto_save_enabled"] = payload.auto_save_enabled
+        if payload.auto_save_all_subjects is not None:
+            patch["auto_save_all_subjects"] = payload.auto_save_all_subjects
+        if payload.auto_save_subjects is not None:
+            patch["auto_save_subjects"] = [
+                str(s).strip() for s in payload.auto_save_subjects if str(s).strip()
+            ]
+        if payload.custom_subjects is not None:
+            patch["custom_subjects"] = [
+                str(s).strip()
+                for s in payload.custom_subjects
+                if str(s).strip() and str(s).strip() not in BUILTIN_SUBJECTS
+            ]
+        updated = cfg_mgr.update(patch)
+        return {
+            "ok": True,
+            "builtin_subjects": BUILTIN_SUBJECTS,
+            "custom_subjects": updated.custom_subjects,
+            "auto_save_enabled": updated.auto_save_enabled,
+            "auto_save_all_subjects": updated.auto_save_all_subjects,
+            "auto_save_subjects": updated.auto_save_subjects,
+        }
+
+    @app.post("/api/review/auto-save-existing")
+    async def auto_save_existing():
+        cfg = cfg_mgr.get()
+        count = db.auto_save_existing_by_subjects(cfg)
+        return {"ok": True, "saved": count, "stats": db.get_stats()}
 
     @app.post("/api/review/export")
     async def export_review_notebook(payload: ReviewExportPayload):

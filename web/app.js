@@ -19,6 +19,13 @@ const state = {
   ocsJsonText: "",
   fetchedModels: [],
   modelSnapshot: null,
+  subjectCfg: {
+    builtin_subjects: [],
+    custom_subjects: [],
+    auto_save_enabled: false,
+    auto_save_all_subjects: false,
+    auto_save_subjects: [],
+  },
 };
 
 const TYPE_NAMES = {
@@ -59,19 +66,22 @@ async function apiFetch(url, opts = {}) {
   return data;
 }
 
+function switchTab(tab) {
+  state.activeTab = tab;
+  document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
+  if (tab === "bank") loadBank();
+  if (tab === "review") loadReview();
+  if (tab === "ocs") loadOcsConfig();
+  if (tab === "bailian") loadConfig();
+}
+
 /* ---------- Tabs ---------- */
 document.querySelectorAll(".nav-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const tab = btn.dataset.tab;
-    state.activeTab = tab;
-    document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b === btn));
-    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
-    if (tab === "bank") loadBank();
-    if (tab === "review") loadReview();
-    if (tab === "ocs") loadOcsConfig();
-    if (tab === "bailian") loadConfig();
-  });
+  btn.addEventListener("click", () => switchTab(btn.dataset.tab));
 });
+
+$("gotoReviewSubjectsBtn")?.addEventListener("click", () => switchTab("review"));
 
 /* ---------- Lightbox ---------- */
 function openLightbox(src) {
@@ -118,6 +128,9 @@ function buildLogCard(log) {
     log.status === "error"
       ? `<span class="badge badge-error">失败</span>`
       : `<span class="badge badge-success">${escapeHtml(log.model || "OK")}</span>`;
+  const subjectBadge = log.subject
+    ? `<span class="badge badge-subject">${escapeHtml(log.subject)}</span>`
+    : "";
   const saveBtnHtml =
     log.status !== "error" && log.answer
       ? `<button type="button" class="btn-star ${log.is_saved ? "saved" : ""}">${log.is_saved ? "★ 已收藏" : "☆ 收藏复习"}</button>`
@@ -127,6 +140,7 @@ function buildLogCard(log) {
     <div class="q-meta">
       <div class="q-meta-left">
         <span class="badge">${escapeHtml(typeLabel)}</span>
+        ${subjectBadge}
         ${imgBadge}
         ${cacheBadge}
         ${statusBadge}
@@ -315,6 +329,7 @@ async function loadBank() {
           <div class="q-meta-left">
             <input type="checkbox" class="q-select-box" ${checked ? "checked" : ""} />
             <span class="badge">${escapeHtml(typeLabel)}</span>
+            ${item.subject ? `<span class="badge badge-subject">${escapeHtml(item.subject)}</span>` : ""}
             ${item.has_images ? `<span class="badge badge-vision">含图 ×${item.image_count}</span>` : ""}
             ${item.is_saved ? `<span class="badge badge-group">${escapeHtml(item.review_group || "默认复习本")}</span>` : ""}
             <span class="badge">${escapeHtml(item.model || item.source)}</span>
@@ -692,7 +707,7 @@ function renderFlashcard() {
 
 async function loadReview() {
   try {
-    await refreshReviewGroups();
+    await Promise.all([refreshReviewGroups(), loadSubjectConfig()]);
     const isFlash = state.reviewMode === "flashcard";
     $("reviewListCard").classList.toggle("hidden", isFlash);
     $("reviewFlashcardCard").classList.toggle("hidden", !isFlash);
@@ -1380,8 +1395,138 @@ $("pgSendBtn").addEventListener("click", async () => {
   }
 });
 
+/* ---------- Subject Auto-Save ---------- */
+function updateMonitorAutoSaveBadge() {
+  const badge = $("monitorAutoSaveHint");
+  if (!badge) return;
+  const s = state.subjectCfg;
+  if (!s.auto_save_enabled) {
+    badge.className = "badge";
+    badge.textContent = "按学科自动收藏：未开启";
+    return;
+  }
+  badge.className = "badge badge-success";
+  if (s.auto_save_all_subjects) {
+    badge.textContent = "自动收藏：全部学科（自动分组）";
+    return;
+  }
+  const picks = s.auto_save_subjects || [];
+  badge.textContent = picks.length
+    ? `自动收藏：${picks.slice(0, 3).join("、")}${picks.length > 3 ? ` 等${picks.length}科` : ""}`
+    : "自动收藏：已开启（未勾选科目）";
+}
+
+function renderSubjectGrid() {
+  const s = state.subjectCfg;
+  $("revAutoSaveEnabled").checked = !!s.auto_save_enabled;
+  $("revAutoSaveAll").checked = !!s.auto_save_all_subjects;
+
+  const grid = $("subjectCheckGrid");
+  if (!grid) return;
+  grid.innerHTML = "";
+  const allSubjects = [...(s.builtin_subjects || []), ...(s.custom_subjects || [])];
+  const checkedSet = new Set(s.auto_save_subjects || []);
+  const customSet = new Set(s.custom_subjects || []);
+
+  allSubjects.forEach((subj) => {
+    const isChecked = checkedSet.has(subj);
+    const pill = document.createElement("label");
+    pill.className = `subject-pill ${isChecked ? "checked" : ""}`;
+    pill.innerHTML = `
+      <input type="checkbox" ${isChecked ? "checked" : ""} />
+      <span>${escapeHtml(subj)}</span>
+      ${customSet.has(subj) ? `<button type="button" class="subject-pill-del" title="删除自定义科目">&times;</button>` : ""}
+    `;
+    const cb = pill.querySelector("input");
+    cb.addEventListener("change", async () => {
+      if (cb.checked) checkedSet.add(subj);
+      else checkedSet.delete(subj);
+      state.subjectCfg.auto_save_subjects = Array.from(checkedSet);
+      if (cb.checked && !state.subjectCfg.auto_save_enabled) {
+        state.subjectCfg.auto_save_enabled = true;
+      }
+      await saveSubjectConfig();
+    });
+    const delBtn = pill.querySelector(".subject-pill-del");
+    if (delBtn) {
+      delBtn.addEventListener("click", async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        state.subjectCfg.custom_subjects = (state.subjectCfg.custom_subjects || []).filter((x) => x !== subj);
+        state.subjectCfg.auto_save_subjects = (state.subjectCfg.auto_save_subjects || []).filter((x) => x !== subj);
+        await saveSubjectConfig();
+      });
+    }
+    grid.appendChild(pill);
+  });
+}
+
+async function loadSubjectConfig() {
+  try {
+    const res = await apiFetch("/api/review/subjects");
+    state.subjectCfg = res;
+    renderSubjectGrid();
+    updateMonitorAutoSaveBadge();
+  } catch {
+    // ignore
+  }
+}
+
+async function saveSubjectConfig(showToast = true) {
+  try {
+    const res = await apiFetch("/api/review/subjects", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        auto_save_enabled: !!state.subjectCfg.auto_save_enabled,
+        auto_save_all_subjects: !!state.subjectCfg.auto_save_all_subjects,
+        auto_save_subjects: state.subjectCfg.auto_save_subjects || [],
+        custom_subjects: state.subjectCfg.custom_subjects || [],
+      }),
+    });
+    state.subjectCfg = res;
+    renderSubjectGrid();
+    updateMonitorAutoSaveBadge();
+    if (showToast) toast("学科自动收藏设置已保存", "ok");
+  } catch (err) {
+    toast(`保存失败：${err.message}`, "err");
+  }
+}
+
+$("revAutoSaveEnabled")?.addEventListener("change", async (e) => {
+  state.subjectCfg.auto_save_enabled = e.target.checked;
+  await saveSubjectConfig();
+});
+$("revAutoSaveAll")?.addEventListener("change", async (e) => {
+  state.subjectCfg.auto_save_all_subjects = e.target.checked;
+  if (e.target.checked) state.subjectCfg.auto_save_enabled = true;
+  await saveSubjectConfig();
+});
+$("addCustomSubjectBtn")?.addEventListener("click", async () => {
+  const input = $("newSubjectInput");
+  const name = (input.value || "").trim();
+  if (!name) return;
+  const all = new Set([...(state.subjectCfg.builtin_subjects || []), ...(state.subjectCfg.custom_subjects || [])]);
+  if (!all.has(name)) {
+    state.subjectCfg.custom_subjects = [...(state.subjectCfg.custom_subjects || []), name];
+  }
+  const checked = new Set(state.subjectCfg.auto_save_subjects || []);
+  checked.add(name);
+  state.subjectCfg.auto_save_subjects = Array.from(checked);
+  state.subjectCfg.auto_save_enabled = true;
+  input.value = "";
+  await saveSubjectConfig();
+});
+$("autoSaveExistingBtn")?.addEventListener("click", async () => {
+  const r = await apiFetch("/api/review/auto-save-existing", { method: "POST" });
+  if (r.stats) renderStats(r.stats);
+  loadReview();
+  toast(`已按当前勾选学科整理归档 ${r.saved ?? 0} 道已有题目`, "ok");
+});
+
 /* ---------- Init ---------- */
 refreshHealth();
 loadLogsAndStats();
+loadSubjectConfig();
 connectSSE();
 setInterval(refreshHealth, 15000);

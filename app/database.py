@@ -11,7 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .config import DEFAULT_DATA_DIR
+from .config import AppConfig, DEFAULT_DATA_DIR
+from .subject_classifier import evaluate_auto_save, resolve_question_subject
 
 DEFAULT_REVIEW_GROUP = "默认复习本"
 
@@ -85,6 +86,7 @@ class QuestionBankDB:
                     review_group TEXT NOT NULL DEFAULT '默认复习本',
                     review_note TEXT NOT NULL DEFAULT '',
                     mastered INTEGER NOT NULL DEFAULT 0,
+                    subject TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -109,12 +111,13 @@ class QuestionBankDB:
                     latency_ms INTEGER NOT NULL DEFAULT 0,
                     prompt_tokens INTEGER NOT NULL DEFAULT 0,
                     completion_tokens INTEGER NOT NULL DEFAULT 0,
-                    question_id INTEGER DEFAULT NULL
+                    question_id INTEGER DEFAULT NULL,
+                    subject TEXT NOT NULL DEFAULT ''
                 );
                 CREATE INDEX IF NOT EXISTS idx_logs_id ON query_logs(id DESC);
                 """
             )
-            # Auto-migrate legacy databases created prior to v1.0.4
+            # Auto-migrate legacy databases created prior to v1.0.4 / v1.0.5
             q_cols = {
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(questions)").fetchall()
@@ -124,6 +127,7 @@ class QuestionBankDB:
                 ("review_group", "TEXT NOT NULL DEFAULT '默认复习本'"),
                 ("review_note", "TEXT NOT NULL DEFAULT ''"),
                 ("mastered", "INTEGER NOT NULL DEFAULT 0"),
+                ("subject", "TEXT NOT NULL DEFAULT ''"),
             ]
             for col_name, col_def in migrations:
                 if col_name not in q_cols:
@@ -141,6 +145,10 @@ class QuestionBankDB:
                 conn.execute(
                     "ALTER TABLE query_logs ADD COLUMN question_id INTEGER DEFAULT NULL"
                 )
+            if "subject" not in l_cols:
+                conn.execute(
+                    "ALTER TABLE query_logs ADD COLUMN subject TEXT NOT NULL DEFAULT ''"
+                )
             conn.commit()
 
     @staticmethod
@@ -156,6 +164,7 @@ class QuestionBankDB:
         d["mastered"] = bool(d.get("mastered"))
         d["review_group"] = str(d.get("review_group") or DEFAULT_REVIEW_GROUP)
         d["review_note"] = str(d.get("review_note") or "")
+        d["subject"] = str(d.get("subject") or "")
         return d
 
     @staticmethod
@@ -169,6 +178,7 @@ class QuestionBankDB:
         d["cache_hit"] = bool(d.get("cache_hit"))
         if "is_saved" in d:
             d["is_saved"] = bool(d.get("is_saved"))
+        d["subject"] = str(d.get("subject") or "")
         return d
 
     def find_cached(self, cache_key: str) -> dict[str, Any] | None:
@@ -205,6 +215,7 @@ class QuestionBankDB:
         review_group: str | None = None,
         review_note: str | None = None,
         mastered: bool | None = None,
+        subject: str | None = None,
     ) -> dict[str, Any]:
         hashes = list(image_hashes or [])
         thumbs = list(image_thumbnails or [])
@@ -217,11 +228,13 @@ class QuestionBankDB:
         group_insert = (review_group or DEFAULT_REVIEW_GROUP).strip() or DEFAULT_REVIEW_GROUP
         note_insert = review_note or ""
         mastered_insert = 1 if mastered else 0
+        subject_insert = (subject or "").strip()
 
         saved_upd = (1 if is_saved else 0) if is_saved is not None else None
         group_upd = (review_group.strip() or DEFAULT_REVIEW_GROUP) if review_group is not None else None
         note_upd = review_note if review_note is not None else None
         mastered_upd = (1 if mastered else 0) if mastered is not None else None
+        subject_upd = subject.strip() if (subject is not None and subject.strip()) else None
 
         with self._lock, self._connect() as conn:
             conn.execute(
@@ -230,9 +243,9 @@ class QuestionBankDB:
                     cache_key, q_type, title, raw_title, options, answer, analysis,
                     has_images, image_count, image_hashes, image_thumbnails,
                     model, source, hit_count,
-                    is_saved, review_group, review_note, mastered,
+                    is_saved, review_group, review_note, mastered, subject,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(cache_key) DO UPDATE SET
                     q_type = excluded.q_type,
                     title = excluded.title,
@@ -250,6 +263,7 @@ class QuestionBankDB:
                     review_group = COALESCE(?, questions.review_group),
                     review_note = COALESCE(?, questions.review_note),
                     mastered = COALESCE(?, questions.mastered),
+                    subject = COALESCE(?, questions.subject),
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -270,12 +284,14 @@ class QuestionBankDB:
                     group_insert,
                     note_insert,
                     mastered_insert,
+                    subject_insert,
                     now,
                     now,
                     saved_upd,
                     group_upd,
                     note_upd,
                     mastered_upd,
+                    subject_upd,
                 ),
             )
             conn.commit()
@@ -405,6 +421,7 @@ class QuestionBankDB:
         review_group: str | None = None,
         review_note: str | None = None,
         mastered: bool | None = None,
+        subject: str | None = None,
     ) -> dict[str, Any] | None:
         existing = self.get_question(q_id)
         if not existing:
@@ -422,6 +439,7 @@ class QuestionBankDB:
         )
         new_note = review_note if review_note is not None else existing["review_note"]
         new_mastered = (1 if mastered else 0) if mastered is not None else (1 if existing["mastered"] else 0)
+        new_subject = subject.strip() if subject is not None else existing.get("subject", "")
         new_key = compute_cache_key(
             new_type, new_title, new_options, existing.get("image_hashes", [])
         )
@@ -436,7 +454,7 @@ class QuestionBankDB:
                 """
                 UPDATE questions
                 SET cache_key = ?, q_type = ?, title = ?, options = ?, answer = ?, analysis = ?,
-                    is_saved = ?, review_group = ?, review_note = ?, mastered = ?,
+                    is_saved = ?, review_group = ?, review_note = ?, mastered = ?, subject = ?,
                     source = ?, updated_at = ?
                 WHERE id = ?
                 """,
@@ -451,6 +469,7 @@ class QuestionBankDB:
                     new_group,
                     new_note,
                     new_mastered,
+                    new_subject,
                     new_source,
                     now,
                     q_id,
@@ -613,6 +632,7 @@ class QuestionBankDB:
         prompt_tokens: int = 0,
         completion_tokens: int = 0,
         question_id: int | None = None,
+        subject: str = "",
     ) -> dict[str, Any]:
         now = _now_iso()
         has_images = 1 if image_thumbnails else 0
@@ -624,8 +644,8 @@ class QuestionBankDB:
                     created_at, q_type, title, options, answer, analysis,
                     has_images, image_count, image_thumbnails,
                     model, cache_hit, status, error_msg, latency_ms,
-                    prompt_tokens, completion_tokens, question_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    prompt_tokens, completion_tokens, question_id, subject
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     now,
@@ -645,6 +665,7 @@ class QuestionBankDB:
                     prompt_tokens,
                     completion_tokens,
                     question_id,
+                    (subject or "").strip(),
                 ),
             )
             conn.commit()
@@ -677,6 +698,38 @@ class QuestionBankDB:
             cur = conn.execute("DELETE FROM query_logs")
             conn.commit()
             return cur.rowcount
+
+    def auto_save_existing_by_subjects(self, config: AppConfig) -> int:
+        """Scan unsaved questions, infer subject if missing, and auto-save checked subjects."""
+        if not config.auto_save_enabled:
+            return 0
+        saved_count = 0
+        now = _now_iso()
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, title, options, subject FROM questions WHERE is_saved = 0"
+            ).fetchall()
+            for row in rows:
+                subj = resolve_question_subject(
+                    row["subject"] or "",
+                    row["title"] or "",
+                    row["options"] or "",
+                    config.custom_subjects,
+                )
+                should_save, target_group = evaluate_auto_save(subj, config)
+                if should_save:
+                    conn.execute(
+                        "UPDATE questions SET is_saved = 1, review_group = ?, subject = ?, updated_at = ? WHERE id = ?",
+                        (target_group, subj, now, row["id"]),
+                    )
+                    saved_count += 1
+                elif subj and not row["subject"]:
+                    conn.execute(
+                        "UPDATE questions SET subject = ? WHERE id = ?",
+                        (subj, row["id"]),
+                    )
+            conn.commit()
+        return saved_count
 
     def get_stats(self) -> dict[str, Any]:
         today = f"{_today_prefix()}%"

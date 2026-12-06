@@ -13,9 +13,14 @@ from urllib.parse import urlparse
 import httpx
 from PIL import Image, ImageDraw
 
-from .answer_parser import build_prompts, parse_and_normalize_answer
+from .answer_parser import (
+    build_prompts,
+    extract_subject_from_raw,
+    parse_and_normalize_answer,
+)
 from .config import AppConfig
 from .image_processor import ProcessedImage
+from .subject_classifier import get_all_candidate_subjects, resolve_question_subject
 
 _VISION_HINT_KEYWORDS = (
     "qwen4",
@@ -65,6 +70,7 @@ class BailianResponse:
     analysis: str
     raw_text: str
     model: str
+    subject: str = ""
     prompt_tokens: int = 0
     completion_tokens: int = 0
 
@@ -184,6 +190,7 @@ class BailianClient:
             options=options,
             image_count=len(images),
             custom_system_prompt=config.custom_system_prompt,
+            subject_candidates=get_all_candidate_subjects(config.custom_subjects),
         )
 
         if images:
@@ -212,12 +219,17 @@ class BailianClient:
             raise RuntimeError("百炼模型返回空内容，请检查模型名称或配额。")
 
         answer, analysis = parse_and_normalize_answer(raw_text, q_type, options)
+        ai_subject = extract_subject_from_raw(raw_text)
+        subject = resolve_question_subject(
+            ai_subject, title, options, config.custom_subjects
+        )
         usage = data.get("usage") or {}
         return BailianResponse(
             answer=answer,
             analysis=analysis,
             raw_text=raw_text,
             model=data.get("model") or model,
+            subject=subject,
             prompt_tokens=int(usage.get("prompt_tokens") or 0),
             completion_tokens=int(usage.get("completion_tokens") or 0),
         )

@@ -941,3 +941,77 @@ code {
   gap: 10px;
   flex-wrap: wrap;
 }
+
+/* Subject Auto-Save */
+.subject-auto-card {
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.subject-toggles {
+  display: flex;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.subject-check-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.subject-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.15s ease;
+}
+
+.subject-pill:hover {
+  border-color: var(--primary);
+}
+
+.subject-pill.checked {
+  background: rgba(59, 130, 246, 0.22);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.subject-pill input {
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.subject-pill-del {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.subject-pill-del:hover {
+  color: #fca5a5;
+}
+
+.subject-add-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.badge-subject {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+}

@@ -43,6 +43,7 @@ a = Analysis(
         'app.ocs_adapter',
         'app.model_registry',
         'app.review_exporter',
+        'app.subject_classifier',
     ],
     hookspath=[],
     hooksconfig={},

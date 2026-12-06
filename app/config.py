@@ -90,6 +90,11 @@ class AppConfig(BaseModel):
     auto_model_strategy: str = Field(default="balanced")
     auto_fetch_interval_hours: int = Field(default=12, ge=1, le=168)
 
+    auto_save_enabled: bool = Field(default=False)
+    auto_save_all_subjects: bool = Field(default=False)
+    auto_save_subjects: list[str] = Field(default_factory=list)
+    custom_subjects: list[str] = Field(default_factory=list)
+
     temperature: float = Field(default=0.1, ge=0.0, le=2.0)
     max_tokens: int = Field(default=1024, ge=64, le=8192)
     timeout_seconds: float = Field(default=45.0, ge=5.0, le=300.0)

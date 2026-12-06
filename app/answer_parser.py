@@ -98,12 +98,13 @@ def build_prompts(
     options: str,
     image_count: int,
     custom_system_prompt: str = "",
+    subject_candidates: list[str] | None = None,
 ) -> tuple[str, str]:
     """Build system and user prompts tailored for OCS 5.0 automatic resolvers."""
     system_parts = [
         "你是一个高精度网课自动答题助手，专门服务于 OCS 网课助手。",
         "必须严格遵守以下答案格式规则，否则脚本无法自动勾选或填写：",
-        "1. 输出必须是合法 JSON 对象：{\"answer\": \"...\", \"analysis\": \"一句话简短解析\"}，不要输出额外多余前缀。",
+        "1. 输出必须是合法 JSON 对象：{\"answer\": \"...\", \"analysis\": \"一句话简短解析\", \"subject\": \"所属学科\"}，不要输出额外多余前缀。",
         "2. 如果题目或选项中包含 [图片1]、[图片2] 等占位符，它们严格对应附带的编号图片。",
         "3. 单选题 (single)：answer 必须输出正确选项的完整原文内容（不要只写 A/B/C/D，也不要带 'A.' 等选项前缀；若正确选项包含图片占位符如 [图片2]，请原样保留 [图片2]）。",
         "4. 多选题 (multiple)：answer 必须输出所有正确选项的原文内容，严格使用 # 拼接（例如：选项1#选项2；若选项是图片占位符，如 [图片1]#[图片3]）。",
@@ -111,6 +112,11 @@ def build_prompts(
         "6. 填空题 (completion)：answer 按空顺序给出答案文本，多个空之间严格使用 # 拼接（例如：答案1#答案2）。",
         "7. 未知题型 (unknown)：如果有选项，请输出正确选项的原文（多选则用 # 拼接）；无选项则给出简明最终答案。",
     ]
+    if subject_candidates:
+        system_parts.append(
+            "8. subject 字段请从以下学科中选择最匹配的一项（若均不匹配可简短填写实际学科名）："
+            + "、".join(subject_candidates)
+        )
     if custom_system_prompt.strip():
         system_parts.append("用户补充要求：\n" + custom_system_prompt.strip())
 
@@ -125,9 +131,31 @@ def build_prompts(
         user_lines.append(
             f"附带图片共 {image_count} 张，已按 [图片1] 到 [图片{image_count}] 的顺序依次提供。"
         )
-    user_lines.append('请直接返回 JSON：{"answer": "...", "analysis": "..."}')
+    user_lines.append('请直接返回 JSON：{"answer": "...", "analysis": "...", "subject": "..."}')
 
     return "\n".join(system_parts), "\n\n".join(user_lines)
+
+
+def extract_subject_from_raw(raw_text: str) -> str:
+    """Extract the 'subject' field from JSON or fenced JSON model output."""
+    text = (raw_text or "").strip()
+    if not text:
+        return ""
+    candidates = [text]
+    candidates.extend(re.findall(r"```(?:json)?\s*([\s\S]*?)```", text, re.IGNORECASE))
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end > start:
+        candidates.append(text[start : end + 1])
+
+    for cand in candidates:
+        try:
+            obj = json.loads(cand.strip())
+            if isinstance(obj, dict) and obj.get("subject"):
+                return str(obj["subject"]).strip()
+        except Exception:
+            continue
+    return ""
 
 
 def _extract_json_payload(raw_text: str) -> tuple[str, str]:
