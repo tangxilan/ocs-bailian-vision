@@ -27,6 +27,10 @@
           <span class="nav-dot"></span>
           <span>本地题库</span>
         </button>
+        <button class="nav-btn" data-tab="review">
+          <span class="nav-dot"></span>
+          <span>复习本 <span class="nav-badge" id="savedCountBadge">0</span></span>
+        </button>
         <button class="nav-btn" data-tab="bailian">
           <span class="nav-dot"></span>
           <span>百炼配置</span>
@@ -118,19 +122,105 @@
         </header>
 
         <div class="toolbar card">
-          <input type="text" id="bankSearchInput" class="input" placeholder="搜索题干、选项或答案..." />
+          <input type="text" id="bankSearchInput" class="input" placeholder="搜索题干、选项、答案或笔记..." />
           <div class="segmented" id="bankFilterGroup">
             <button class="seg-btn active" data-filter="all">全部</button>
             <button class="seg-btn" data-filter="image">仅含图题</button>
             <button class="seg-btn" data-filter="text">纯文本题</button>
+            <button class="seg-btn" data-filter="saved">仅复习本</button>
+          </div>
+        </div>
+
+        <div class="batch-bar card hidden" id="bankBatchBar">
+          <div class="batch-left">
+            <label class="checkbox-label">
+              <input type="checkbox" id="bankSelectAll" />
+              <span>全选当前页</span>
+            </label>
+            <span class="muted">已选 <strong id="bankSelectedCount">0</strong> 题</span>
+          </div>
+          <div class="batch-actions">
+            <input type="text" id="bankBatchGroupInput" class="input batch-group-input" placeholder="分组名称（默认复习本）" />
+            <button class="btn btn-primary btn-sm" id="batchSaveBtn">批量加入复习本</button>
+            <button class="btn btn-secondary btn-sm" id="batchUnsaveBtn">移出复习本</button>
+            <button class="btn btn-secondary btn-sm" id="batchExportHtmlBtn">导出所选讲义(HTML)</button>
+            <button class="btn btn-secondary btn-sm" id="batchExportMdBtn">导出 Markdown</button>
+            <button class="btn btn-danger-ghost btn-sm" id="batchDeleteBtn">批量删除</button>
           </div>
         </div>
 
         <div class="card">
+          <div class="card-header">
+            <label class="checkbox-label">
+              <input type="checkbox" id="bankSelectAllTop" />
+              <span class="muted">勾选题目可批量收藏到复习本或导出复习讲义</span>
+            </label>
+          </div>
           <div id="bankList" class="bank-list">
             <div class="empty-state">题库为空</div>
           </div>
           <div class="pagination" id="bankPagination"></div>
+        </div>
+      </section>
+
+      <!-- 2.5 Review Notebook Tab -->
+      <section class="tab-panel" id="tab-review">
+        <header class="page-header">
+          <div>
+            <h1>我的复习本（精选错题 / 重点题）</h1>
+            <p>支持按科目分组、记录个人笔记、隐藏答案背题、闪卡刷题，以及导出带图片的 HTML 打印讲义</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-primary" id="reviewExportHtmlBtn">导出图文讲义 (HTML/可打印PDF)</button>
+            <button class="btn btn-secondary" id="reviewExportMdBtn">导出 Markdown</button>
+            <button class="btn btn-secondary" id="reviewExportJsonBtn">导出 JSON</button>
+          </div>
+        </header>
+
+        <div class="toolbar card">
+          <input type="text" id="reviewSearchInput" class="input" placeholder="搜索复习本题干、选项或我的笔记..." />
+          <select id="reviewGroupSelect" class="input" style="width:180px;">
+            <option value="">全部分组</option>
+          </select>
+          <div class="segmented" id="reviewMasteryGroup">
+            <button class="seg-btn active" data-filter="all">全部</button>
+            <button class="seg-btn" data-filter="unmastered">待复习</button>
+            <button class="seg-btn" data-filter="mastered">已掌握</button>
+          </div>
+          <label class="checkbox-label">
+            <input type="checkbox" id="reviewHideAnswerToggle" />
+            <span>隐藏答案自测</span>
+          </label>
+          <div class="segmented" id="reviewModeGroup">
+            <button class="seg-btn active" data-mode="list">列表背题</button>
+            <button class="seg-btn" data-mode="flashcard">闪卡刷题</button>
+          </div>
+        </div>
+
+        <div class="batch-bar card hidden" id="reviewBatchBar">
+          <div class="batch-left">
+            <label class="checkbox-label">
+              <input type="checkbox" id="reviewSelectAll" />
+              <span>全选当前页</span>
+            </label>
+            <span class="muted">已选 <strong id="reviewSelectedCount">0</strong> 题</span>
+          </div>
+          <div class="batch-actions">
+            <button class="btn btn-primary btn-sm" id="reviewBatchExportHtmlBtn">导出所选讲义(HTML)</button>
+            <button class="btn btn-secondary btn-sm" id="reviewBatchExportMdBtn">导出所选 Markdown</button>
+            <button class="btn btn-danger-ghost btn-sm" id="reviewBatchRemoveBtn">移出复习本</button>
+          </div>
+        </div>
+
+        <div id="reviewListCard" class="card">
+          <div id="reviewList" class="bank-list">
+            <div class="empty-state">复习本暂无题目。可在「实时监控」或「本地题库」中点击「☆ 收藏复习」或勾选批量加入。</div>
+          </div>
+          <div class="pagination" id="reviewPagination"></div>
+        </div>
+
+        <div id="reviewFlashcardCard" class="card hidden">
+          <div id="flashcardBody" class="flashcard-body"></div>
         </div>
       </section>
 
@@ -430,6 +520,22 @@
         <div class="form-group">
           <label>解析</label>
           <textarea id="qEditAnalysis" class="textarea" rows="2"></textarea>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>复习分组</label>
+            <input type="text" id="qEditGroup" class="input" placeholder="默认复习本" />
+          </div>
+          <div class="form-group checkbox-bottom">
+            <label class="checkbox-label">
+              <input type="checkbox" id="qEditSaved" />
+              <span>收藏到复习本</span>
+            </label>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>复习笔记（仅用于个人复习记忆）</label>
+          <textarea id="qEditNote" class="textarea" rows="2" placeholder="记录易错点、公式口诀等..."></textarea>
         </div>
       </div>
       <div class="modal-footer">

@@ -8,6 +8,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import Body, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,6 +27,7 @@ from .ocs_adapter import (
     normalize_options_text,
     normalize_question_type,
 )
+from .review_exporter import export_review_html, export_review_markdown
 
 
 WEB_DIR = RESOURCE_DIR / "web"
@@ -65,6 +67,10 @@ class QuestionCreatePayload(BaseModel):
     options: str = Field(default="")
     answer: str
     analysis: str = Field(default="")
+    is_saved: bool = Field(default=False)
+    review_group: str = Field(default="默认复习本")
+    review_note: str = Field(default="")
+    mastered: bool = Field(default=False)
 
 
 class QuestionUpdatePayload(BaseModel):
@@ -73,6 +79,40 @@ class QuestionUpdatePayload(BaseModel):
     options: str | None = None
     answer: str | None = None
     analysis: str | None = None
+    is_saved: bool | None = None
+    review_group: str | None = None
+    review_note: str | None = None
+    mastered: bool | None = None
+
+
+class BatchSavePayload(BaseModel):
+    ids: list[int] = Field(default_factory=list)
+    is_saved: bool = True
+    review_group: str | None = None
+
+
+class BatchDeletePayload(BaseModel):
+    ids: list[int] = Field(default_factory=list)
+
+
+class ReviewPatchPayload(BaseModel):
+    is_saved: bool | None = None
+    review_group: str | None = None
+    review_note: str | None = None
+    mastered: bool | None = None
+
+
+class SaveFromLogPayload(BaseModel):
+    review_group: str = Field(default="默认复习本")
+    review_note: str = Field(default="")
+
+
+class ReviewExportPayload(BaseModel):
+    ids: list[int] | None = None
+    saved_only: bool = True
+    review_group: str = Field(default="")
+    format: str = Field(default="html")
+    title: str = Field(default="OCS 错题与重点复习讲义")
 
 
 class TestConnectionPayload(BaseModel):
@@ -247,6 +287,7 @@ def create_app(
                     cache_hit=True,
                     status="success",
                     latency_ms=latency_ms,
+                    question_id=cached.get("id"),
                 )
                 await bus.publish("query_log", {"log": log_entry, "stats": db.get_stats()})
                 return {
@@ -272,7 +313,7 @@ def create_app(
             if not res.answer:
                 raise RuntimeError("模型未返回有效答案")
 
-            db.upsert_question(
+            saved_q = db.upsert_question(
                 q_type=q_type,
                 title=eff_title,
                 raw_title=raw_title or eff_title,
@@ -300,6 +341,7 @@ def create_app(
                 latency_ms=latency_ms,
                 prompt_tokens=res.prompt_tokens,
                 completion_tokens=res.completion_tokens,
+                question_id=saved_q.get("id"),
             )
             await bus.publish("query_log", {"log": log_entry, "stats": db.get_stats()})
             return {
@@ -416,10 +458,17 @@ def create_app(
         search: str = Query(default=""),
         filter: str = Query(default="all"),
         page: int = Query(default=1, ge=1),
-        page_size: int = Query(default=20, ge=1, le=100),
+        page_size: int = Query(default=20, ge=1, le=200),
+        review_group: str = Query(default=""),
+        saved_only: bool = Query(default=False),
     ):
         return db.list_questions(
-            search=search, filter_type=filter, page=page, page_size=page_size
+            search=search,
+            filter_type=filter,
+            page=page,
+            page_size=page_size,
+            review_group=review_group,
+            saved_only=saved_only,
         )
 
     @app.get("/api/questions/export")
@@ -438,6 +487,18 @@ def create_app(
         count = db.import_questions(items)
         return {"ok": True, "imported": count}
 
+    @app.post("/api/questions/batch-save")
+    async def batch_save_questions(payload: BatchSavePayload):
+        updated = db.set_saved_status(
+            payload.ids, is_saved=payload.is_saved, review_group=payload.review_group
+        )
+        return {"ok": True, "updated": updated, "stats": db.get_stats()}
+
+    @app.post("/api/questions/batch-delete")
+    async def batch_delete_questions(payload: BatchDeletePayload):
+        removed = db.delete_questions_batch(payload.ids)
+        return {"ok": True, "removed": removed, "stats": db.get_stats()}
+
     @app.post("/api/questions")
     async def create_question(payload: QuestionCreatePayload):
         q = db.upsert_question(
@@ -449,6 +510,10 @@ def create_app(
             analysis=payload.analysis.strip(),
             model="manual",
             source="manual",
+            is_saved=payload.is_saved,
+            review_group=payload.review_group,
+            review_note=payload.review_note.strip(),
+            mastered=payload.mastered,
         )
         return {"ok": True, "item": q}
 
@@ -463,10 +528,74 @@ def create_app(
             options=payload.options.strip() if payload.options is not None else None,
             answer=payload.answer.strip() if payload.answer is not None else None,
             analysis=payload.analysis.strip() if payload.analysis is not None else None,
+            is_saved=payload.is_saved,
+            review_group=payload.review_group,
+            review_note=payload.review_note,
+            mastered=payload.mastered,
         )
         if not updated:
             raise HTTPException(status_code=404, detail="题目不存在")
         return {"ok": True, "item": updated}
+
+    @app.patch("/api/questions/{q_id}/review")
+    async def patch_question_review(q_id: int, payload: ReviewPatchPayload):
+        updated = db.update_question(
+            q_id,
+            is_saved=payload.is_saved,
+            review_group=payload.review_group,
+            review_note=payload.review_note,
+            mastered=payload.mastered,
+        )
+        if not updated:
+            raise HTTPException(status_code=404, detail="题目不存在")
+        return {"ok": True, "item": updated, "stats": db.get_stats()}
+
+    @app.post("/api/logs/{log_id}/save")
+    async def save_log_to_review(
+        log_id: int, payload: SaveFromLogPayload = Body(default_factory=SaveFromLogPayload)
+    ):
+        saved = db.save_from_log(
+            log_id,
+            review_group=payload.review_group,
+            review_note=payload.review_note,
+        )
+        if not saved:
+            raise HTTPException(status_code=404, detail="无法保存该记录（记录不存在或无有效答案）")
+        return {"ok": True, "item": saved, "stats": db.get_stats()}
+
+    @app.get("/api/review/groups")
+    async def list_review_groups():
+        return {"groups": db.list_review_groups()}
+
+    @app.post("/api/review/export")
+    async def export_review_notebook(payload: ReviewExportPayload):
+        items = db.get_questions_for_export(
+            q_ids=payload.ids,
+            saved_only=payload.saved_only if not payload.ids else False,
+            review_group=payload.review_group,
+        )
+        fmt = (payload.format or "html").strip().lower()
+        doc_title = (payload.title or "OCS 错题与重点复习讲义").strip()
+        if fmt == "markdown" or fmt == "md":
+            content = export_review_markdown(items, title=doc_title)
+            filename = "ocs_review_notebook.md"
+            media_type = "text/markdown; charset=utf-8"
+        elif fmt == "json":
+            content = json.dumps(items, ensure_ascii=False, indent=2)
+            filename = "ocs_review_notebook.json"
+            media_type = "application/json; charset=utf-8"
+        else:
+            content = export_review_html(items, title=doc_title)
+            filename = "ocs_review_notebook.html"
+            media_type = "text/html; charset=utf-8"
+
+        return Response(
+            content=content.encode("utf-8"),
+            media_type=media_type,
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"
+            },
+        )
 
     @app.delete("/api/questions/{q_id}")
     async def delete_question(q_id: int):

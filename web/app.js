@@ -3,6 +3,18 @@ const state = {
   bankPage: 1,
   bankFilter: "all",
   bankSearch: "",
+  bankItems: [],
+  bankSelected: new Set(),
+  reviewPage: 1,
+  reviewSearch: "",
+  reviewGroup: "",
+  reviewMastery: "all",
+  reviewHideAnswer: false,
+  reviewMode: "list",
+  reviewItems: [],
+  reviewSelected: new Set(),
+  flashcardIndex: 0,
+  flashcardRevealed: false,
   pgImages: [],
   ocsJsonText: "",
   fetchedModels: [],
@@ -55,6 +67,7 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
     document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b === btn));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
     if (tab === "bank") loadBank();
+    if (tab === "review") loadReview();
     if (tab === "ocs") loadOcsConfig();
     if (tab === "bailian") loadConfig();
   });
@@ -77,6 +90,9 @@ function renderStats(stats) {
   $("statCacheRate").textContent = `${stats.cache_hit_rate ?? 0}%`;
   $("statTotalQuestions").textContent = stats.total_questions ?? 0;
   $("statTotalTokens").textContent = (stats.total_tokens ?? 0).toLocaleString();
+  if ($("savedCountBadge")) {
+    $("savedCountBadge").textContent = String(stats.saved_questions ?? 0);
+  }
 }
 
 function renderThumbsHtml(thumbs) {
@@ -102,6 +118,10 @@ function buildLogCard(log) {
     log.status === "error"
       ? `<span class="badge badge-error">失败</span>`
       : `<span class="badge badge-success">${escapeHtml(log.model || "OK")}</span>`;
+  const saveBtnHtml =
+    log.status !== "error" && log.answer
+      ? `<button type="button" class="btn-star ${log.is_saved ? "saved" : ""}">${log.is_saved ? "★ 已收藏" : "☆ 收藏复习"}</button>`
+      : "";
 
   div.innerHTML = `
     <div class="q-meta">
@@ -112,6 +132,7 @@ function buildLogCard(log) {
         ${statusBadge}
       </div>
       <div class="q-meta-right muted">
+        ${saveBtnHtml}
         <span>${log.latency_ms ?? 0} ms</span>
         <span>${escapeHtml(log.created_at || "")}</span>
       </div>
@@ -130,6 +151,40 @@ function buildLogCard(log) {
   div.querySelectorAll(".thumb-wrap").forEach((t) => {
     t.addEventListener("click", () => openLightbox(t.dataset.src));
   });
+
+  const starBtn = div.querySelector(".btn-star");
+  if (starBtn) {
+    starBtn.addEventListener("click", async () => {
+      try {
+        if (log.is_saved && log.question_id) {
+          const r = await apiFetch(`/api/questions/${log.question_id}/review`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ is_saved: false }),
+          });
+          log.is_saved = false;
+          if (r.stats) renderStats(r.stats);
+          starBtn.classList.remove("saved");
+          starBtn.textContent = "☆ 收藏复习";
+          toast("已移出复习本", "info");
+        } else {
+          const r = await apiFetch(`/api/logs/${log.id}/save`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({}),
+          });
+          log.is_saved = true;
+          log.question_id = r.item?.id || log.question_id;
+          if (r.stats) renderStats(r.stats);
+          starBtn.classList.add("saved");
+          starBtn.textContent = "★ 已收藏";
+          toast("已收藏到复习本", "ok");
+        }
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
+  }
   return div;
 }
 
@@ -200,7 +255,37 @@ async function refreshHealth() {
   }
 }
 
+/* ---------- Export Helper ---------- */
+async function downloadReviewExport(opts) {
+  const res = await fetch("/api/review/export", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(opts),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || err.error || `HTTP ${res.status}`);
+  }
+  const blob = await res.blob();
+  const ext = opts.format === "markdown" ? "md" : opts.format === "json" ? "json" : "html";
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `ocs_review_${new Date().toISOString().slice(0, 10)}.${ext}`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 /* ---------- Local Bank ---------- */
+function syncBankSelectionUi() {
+  const count = state.bankSelected.size;
+  $("bankSelectedCount").textContent = String(count);
+  $("bankBatchBar").classList.toggle("hidden", count === 0);
+  const allCurrentChecked =
+    state.bankItems.length > 0 && state.bankItems.every((it) => state.bankSelected.has(it.id));
+  if ($("bankSelectAll")) $("bankSelectAll").checked = allCurrentChecked;
+  if ($("bankSelectAllTop")) $("bankSelectAllTop").checked = allCurrentChecked;
+}
+
 async function loadBank() {
   try {
     const params = new URLSearchParams({
@@ -210,27 +295,33 @@ async function loadBank() {
       page_size: "15",
     });
     const res = await apiFetch(`/api/questions?${params.toString()}`);
+    state.bankItems = res.items || [];
     const list = $("bankList");
     list.innerHTML = "";
-    if (!res.items.length) {
+    if (!state.bankItems.length) {
       list.innerHTML = `<div class="empty-state">暂无匹配的题目</div>`;
       $("bankPagination").innerHTML = "";
+      syncBankSelectionUi();
       return;
     }
 
-    res.items.forEach((item) => {
+    state.bankItems.forEach((item) => {
       const div = document.createElement("div");
       div.className = "q-item";
       const typeLabel = TYPE_NAMES[item.q_type] || item.q_type;
+      const checked = state.bankSelected.has(item.id);
       div.innerHTML = `
         <div class="q-meta">
           <div class="q-meta-left">
+            <input type="checkbox" class="q-select-box" ${checked ? "checked" : ""} />
             <span class="badge">${escapeHtml(typeLabel)}</span>
             ${item.has_images ? `<span class="badge badge-vision">含图 ×${item.image_count}</span>` : ""}
+            ${item.is_saved ? `<span class="badge badge-group">${escapeHtml(item.review_group || "默认复习本")}</span>` : ""}
             <span class="badge">${escapeHtml(item.model || item.source)}</span>
             <span class="muted">命中 ${item.hit_count ?? 0} 次</span>
           </div>
           <div class="q-meta-right">
+            <button type="button" class="btn-star ${item.is_saved ? "saved" : ""}">${item.is_saved ? "★ 已收藏" : "☆ 收藏"}</button>
             <button class="btn btn-secondary btn-sm edit-btn">编辑</button>
             <button class="btn btn-danger-ghost btn-sm del-btn">删除</button>
           </div>
@@ -240,7 +331,25 @@ async function loadBank() {
         ${renderThumbsHtml(item.image_thumbnails)}
         <div class="q-answer">答案：${escapeHtml(item.answer)}</div>
         ${item.analysis ? `<div class="q-analysis">解析：${escapeHtml(item.analysis)}</div>` : ""}
+        ${item.review_note ? `<div class="q-note">笔记：${escapeHtml(item.review_note)}</div>` : ""}
       `;
+      const cb = div.querySelector(".q-select-box");
+      cb.addEventListener("change", () => {
+        if (cb.checked) state.bankSelected.add(item.id);
+        else state.bankSelected.delete(item.id);
+        syncBankSelectionUi();
+      });
+      div.querySelector(".btn-star").addEventListener("click", async () => {
+        const nextSaved = !item.is_saved;
+        const r = await apiFetch(`/api/questions/${item.id}/review`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ is_saved: nextSaved }),
+        });
+        if (r.stats) renderStats(r.stats);
+        toast(nextSaved ? "已加入复习本" : "已移出复习本", nextSaved ? "ok" : "info");
+        loadBank();
+      });
       div.querySelectorAll(".thumb-wrap").forEach((t) =>
         t.addEventListener("click", () => openLightbox(t.dataset.src))
       );
@@ -248,12 +357,15 @@ async function loadBank() {
       div.querySelector(".del-btn").addEventListener("click", async () => {
         if (!confirm("删除该题目？")) return;
         await apiFetch(`/api/questions/${item.id}`, { method: "DELETE" });
+        state.bankSelected.delete(item.id);
         loadBank();
         loadLogsAndStats();
         toast("已删除", "ok");
       });
       list.appendChild(div);
     });
+
+    syncBankSelectionUi();
 
     const totalPages = Math.max(1, Math.ceil(res.total / res.page_size));
     $("bankPagination").innerHTML = `
@@ -278,6 +390,73 @@ async function loadBank() {
   }
 }
 
+function toggleSelectAllBank(checked) {
+  state.bankItems.forEach((it) => {
+    if (checked) state.bankSelected.add(it.id);
+    else state.bankSelected.delete(it.id);
+  });
+  loadBank();
+}
+$("bankSelectAll").addEventListener("change", (e) => toggleSelectAllBank(e.target.checked));
+$("bankSelectAllTop").addEventListener("change", (e) => toggleSelectAllBank(e.target.checked));
+
+$("batchSaveBtn").addEventListener("click", async () => {
+  const ids = Array.from(state.bankSelected);
+  if (!ids.length) return;
+  const group = $("bankBatchGroupInput").value.trim() || "默认复习本";
+  const r = await apiFetch("/api/questions/batch-save", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids, is_saved: true, review_group: group }),
+  });
+  if (r.stats) renderStats(r.stats);
+  state.bankSelected.clear();
+  loadBank();
+  toast(`已将 ${r.updated} 道题加入「${group}」`, "ok");
+});
+
+$("batchUnsaveBtn").addEventListener("click", async () => {
+  const ids = Array.from(state.bankSelected);
+  if (!ids.length) return;
+  const r = await apiFetch("/api/questions/batch-save", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids, is_saved: false }),
+  });
+  if (r.stats) renderStats(r.stats);
+  state.bankSelected.clear();
+  loadBank();
+  toast(`已将 ${r.updated} 道题移出复习本`, "info");
+});
+
+$("batchExportHtmlBtn").addEventListener("click", async () => {
+  const ids = Array.from(state.bankSelected);
+  if (!ids.length) return;
+  await downloadReviewExport({ ids, format: "html", title: "OCS 精选复习讲义" });
+  toast("已导出所选题目 HTML 讲义", "ok");
+});
+
+$("batchExportMdBtn").addEventListener("click", async () => {
+  const ids = Array.from(state.bankSelected);
+  if (!ids.length) return;
+  await downloadReviewExport({ ids, format: "markdown", title: "OCS 精选复习笔记" });
+  toast("已导出所选题目 Markdown", "ok");
+});
+
+$("batchDeleteBtn").addEventListener("click", async () => {
+  const ids = Array.from(state.bankSelected);
+  if (!ids.length || !confirm(`确定删除选中的 ${ids.length} 道题目？`)) return;
+  const r = await apiFetch("/api/questions/batch-delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+  if (r.stats) renderStats(r.stats);
+  state.bankSelected.clear();
+  loadBank();
+  toast(`已删除 ${r.removed} 道题目`, "ok");
+});
+
 $("bankSearchInput").addEventListener("input", (e) => {
   state.bankSearch = e.target.value;
   state.bankPage = 1;
@@ -301,6 +480,9 @@ function openQuestionModal(item = null) {
   $("qEditOptions").value = item ? item.options : "";
   $("qEditAnswer").value = item ? item.answer : "";
   $("qEditAnalysis").value = item ? item.analysis : "";
+  $("qEditGroup").value = item ? (item.review_group || "默认复习本") : "默认复习本";
+  $("qEditSaved").checked = item ? !!item.is_saved : state.activeTab === "review";
+  $("qEditNote").value = item ? (item.review_note || "") : "";
   $("questionModal").classList.remove("hidden");
 }
 
@@ -315,6 +497,9 @@ $("qModalSave").addEventListener("click", async () => {
     options: $("qEditOptions").value.trim(),
     answer: $("qEditAnswer").value.trim(),
     analysis: $("qEditAnalysis").value.trim(),
+    review_group: $("qEditGroup").value.trim() || "默认复习本",
+    is_saved: $("qEditSaved").checked,
+    review_note: $("qEditNote").value.trim(),
   };
   if (!payload.title || !payload.answer) {
     toast("题目和答案不能为空", "err");
@@ -335,7 +520,8 @@ $("qModalSave").addEventListener("click", async () => {
       });
     }
     $("questionModal").classList.add("hidden");
-    loadBank();
+    if (state.activeTab === "review") loadReview();
+    else loadBank();
     loadLogsAndStats();
     toast("保存成功", "ok");
   } catch (err) {
@@ -377,9 +563,385 @@ $("importBankInput").addEventListener("change", async (e) => {
 $("clearBankBtn").addEventListener("click", async () => {
   if (!confirm("确认清空全部本地题库？此操作不可恢复！")) return;
   await apiFetch("/api/questions", { method: "DELETE" });
+  state.bankSelected.clear();
+  state.reviewSelected.clear();
   loadBank();
   loadLogsAndStats();
   toast("题库已清空", "ok");
+});
+
+/* ---------- Review Notebook ---------- */
+function syncReviewSelectionUi() {
+  const count = state.reviewSelected.size;
+  $("reviewSelectedCount").textContent = String(count);
+  $("reviewBatchBar").classList.toggle("hidden", count === 0 || state.reviewMode !== "list");
+  if ($("reviewSelectAll")) {
+    $("reviewSelectAll").checked =
+      state.reviewItems.length > 0 && state.reviewItems.every((it) => state.reviewSelected.has(it.id));
+  }
+}
+
+async function refreshReviewGroups() {
+  try {
+    const res = await apiFetch("/api/review/groups");
+    const sel = $("reviewGroupSelect");
+    const current = state.reviewGroup;
+    sel.innerHTML = `<option value="">全部分组</option>`;
+    (res.groups || []).forEach((g) => {
+      const opt = document.createElement("option");
+      opt.value = g.name;
+      opt.textContent = `${g.name} (${g.total}题 · 已掌握${g.mastered})`;
+      sel.appendChild(opt);
+    });
+    sel.value = current;
+  } catch {
+    // ignore
+  }
+}
+
+function renderFlashcard() {
+  const box = $("flashcardBody");
+  const items = state.reviewItems;
+  if (!items.length) {
+    box.innerHTML = `<div class="empty-state">当前筛选条件下没有复习题。</div>`;
+    return;
+  }
+  if (state.flashcardIndex >= items.length) state.flashcardIndex = items.length - 1;
+  if (state.flashcardIndex < 0) state.flashcardIndex = 0;
+
+  const item = items[state.flashcardIndex];
+  const typeLabel = TYPE_NAMES[item.q_type] || item.q_type;
+  box.innerHTML = `
+    <div class="flashcard-header">
+      <div class="q-meta-left">
+        <span class="badge">第 ${state.flashcardIndex + 1} / ${items.length} 题</span>
+        <span class="badge">${escapeHtml(typeLabel)}</span>
+        <span class="badge badge-group">${escapeHtml(item.review_group || "默认复习本")}</span>
+        ${item.mastered ? `<span class="badge badge-mastered">已掌握</span>` : `<span class="badge badge-cache">待复习</span>`}
+      </div>
+      <div class="q-meta-right">
+        <button class="btn btn-secondary btn-sm" id="fcEditNoteBtn">编辑笔记</button>
+      </div>
+    </div>
+    <div class="flashcard-stage">
+      <div class="q-title" style="font-size:16px;">${escapeHtml(item.title)}</div>
+      ${item.options ? `<div class="q-options">${escapeHtml(item.options)}</div>` : ""}
+      ${renderThumbsHtml(item.image_thumbnails)}
+      <div style="margin-top:16px;">
+        ${
+          state.flashcardRevealed
+            ? `<div class="q-answer">答案：${escapeHtml(item.answer)}</div>
+               ${item.analysis ? `<div class="q-analysis">解析：${escapeHtml(item.analysis)}</div>` : ""}
+               ${item.review_note ? `<div class="q-note">我的笔记：${escapeHtml(item.review_note)}</div>` : ""}`
+            : `<div class="answer-masked" id="fcRevealBtn">点击或按空格键显示答案与解析</div>`
+        }
+      </div>
+    </div>
+    <div class="flashcard-footer">
+      <button class="btn btn-secondary" id="fcPrevBtn" ${state.flashcardIndex <= 0 ? "disabled" : ""}>← 上一题</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-secondary" id="fcToggleRevealBtn">${state.flashcardRevealed ? "隐藏答案" : "显示答案 (Space)"}</button>
+        <button class="btn ${item.mastered ? "btn-secondary" : "btn-primary"}" id="fcMasterBtn">${item.mastered ? "取消已掌握" : "✓ 标为已掌握"}</button>
+      </div>
+      <button class="btn btn-secondary" id="fcNextBtn" ${state.flashcardIndex >= items.length - 1 ? "disabled" : ""}>下一题 →</button>
+    </div>
+  `;
+
+  box.querySelectorAll(".thumb-wrap").forEach((t) =>
+    t.addEventListener("click", () => openLightbox(t.dataset.src))
+  );
+  const rev = $("fcRevealBtn");
+  if (rev) {
+    rev.onclick = () => {
+      state.flashcardRevealed = true;
+      renderFlashcard();
+    };
+  }
+  $("fcToggleRevealBtn").onclick = () => {
+    state.flashcardRevealed = !state.flashcardRevealed;
+    renderFlashcard();
+  };
+  $("fcPrevBtn").onclick = () => {
+    if (state.flashcardIndex > 0) {
+      state.flashcardIndex--;
+      state.flashcardRevealed = false;
+      renderFlashcard();
+    }
+  };
+  $("fcNextBtn").onclick = () => {
+    if (state.flashcardIndex < items.length - 1) {
+      state.flashcardIndex++;
+      state.flashcardRevealed = false;
+      renderFlashcard();
+    }
+  };
+  $("fcEditNoteBtn").onclick = () => openQuestionModal(item);
+  $("fcMasterBtn").onclick = async () => {
+    const nextMastered = !item.mastered;
+    const r = await apiFetch(`/api/questions/${item.id}/review`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mastered: nextMastered }),
+    });
+    item.mastered = nextMastered;
+    if (r.stats) renderStats(r.stats);
+    renderFlashcard();
+    toast(nextMastered ? "已标为已掌握" : "已恢复为待复习", "ok");
+  };
+}
+
+async function loadReview() {
+  try {
+    await refreshReviewGroups();
+    const isFlash = state.reviewMode === "flashcard";
+    $("reviewListCard").classList.toggle("hidden", isFlash);
+    $("reviewFlashcardCard").classList.toggle("hidden", !isFlash);
+
+    const params = new URLSearchParams({
+      search: state.reviewSearch,
+      filter: state.reviewMastery,
+      review_group: state.reviewGroup,
+      saved_only: "true",
+      page: isFlash ? "1" : String(state.reviewPage),
+      page_size: isFlash ? "200" : "15",
+    });
+    const res = await apiFetch(`/api/questions?${params.toString()}`);
+    state.reviewItems = res.items || [];
+
+    if (isFlash) {
+      syncReviewSelectionUi();
+      renderFlashcard();
+      return;
+    }
+
+    const list = $("reviewList");
+    list.innerHTML = "";
+    if (!state.reviewItems.length) {
+      list.innerHTML = `<div class="empty-state">复习本暂无匹配的题目。可在「实时监控」或「本地题库」中点击「☆ 收藏复习」或勾选批量加入。</div>`;
+      $("reviewPagination").innerHTML = "";
+      syncReviewSelectionUi();
+      return;
+    }
+
+    state.reviewItems.forEach((item) => {
+      const div = document.createElement("div");
+      div.className = "q-item";
+      const typeLabel = TYPE_NAMES[item.q_type] || item.q_type;
+      const checked = state.reviewSelected.has(item.id);
+      const ansHtml = state.reviewHideAnswer
+        ? `<div class="answer-masked reveal-one">点击显示答案与解析</div>
+           <div class="hidden-answer hidden">
+             <div class="q-answer">答案：${escapeHtml(item.answer)}</div>
+             ${item.analysis ? `<div class="q-analysis">解析：${escapeHtml(item.analysis)}</div>` : ""}
+           </div>`
+        : `<div class="q-answer">答案：${escapeHtml(item.answer)}</div>
+           ${item.analysis ? `<div class="q-analysis">解析：${escapeHtml(item.analysis)}</div>` : ""}`;
+
+      div.innerHTML = `
+        <div class="q-meta">
+          <div class="q-meta-left">
+            <input type="checkbox" class="q-select-box" ${checked ? "checked" : ""} />
+            <span class="badge">${escapeHtml(typeLabel)}</span>
+            <span class="badge badge-group">${escapeHtml(item.review_group || "默认复习本")}</span>
+            ${item.has_images ? `<span class="badge badge-vision">含图 ×${item.image_count}</span>` : ""}
+            ${item.mastered ? `<span class="badge badge-mastered">已掌握</span>` : `<span class="badge badge-cache">待复习</span>`}
+          </div>
+          <div class="q-meta-right">
+            <button class="btn btn-secondary btn-sm master-btn">${item.mastered ? "取消掌握" : "✓ 已掌握"}</button>
+            <button class="btn btn-secondary btn-sm edit-btn">编辑/笔记</button>
+            <button class="btn btn-danger-ghost btn-sm unsave-btn">移出</button>
+          </div>
+        </div>
+        <div class="q-title">${escapeHtml(item.title)}</div>
+        ${item.options ? `<div class="q-options">${escapeHtml(item.options)}</div>` : ""}
+        ${renderThumbsHtml(item.image_thumbnails)}
+        ${ansHtml}
+        ${item.review_note ? `<div class="q-note">我的笔记：${escapeHtml(item.review_note)}</div>` : ""}
+      `;
+
+      const cb = div.querySelector(".q-select-box");
+      cb.addEventListener("change", () => {
+        if (cb.checked) state.reviewSelected.add(item.id);
+        else state.reviewSelected.delete(item.id);
+        syncReviewSelectionUi();
+      });
+      const revealBtn = div.querySelector(".reveal-one");
+      if (revealBtn) {
+        revealBtn.onclick = () => {
+          revealBtn.classList.add("hidden");
+          div.querySelector(".hidden-answer")?.classList.remove("hidden");
+        };
+      }
+      div.querySelectorAll(".thumb-wrap").forEach((t) =>
+        t.addEventListener("click", () => openLightbox(t.dataset.src))
+      );
+      div.querySelector(".master-btn").addEventListener("click", async () => {
+        const r = await apiFetch(`/api/questions/${item.id}/review`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mastered: !item.mastered }),
+        });
+        if (r.stats) renderStats(r.stats);
+        loadReview();
+      });
+      div.querySelector(".edit-btn").addEventListener("click", () => openQuestionModal(item));
+      div.querySelector(".unsave-btn").addEventListener("click", async () => {
+        const r = await apiFetch(`/api/questions/${item.id}/review`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ is_saved: false }),
+        });
+        state.reviewSelected.delete(item.id);
+        if (r.stats) renderStats(r.stats);
+        loadReview();
+        toast("已移出复习本", "info");
+      });
+      list.appendChild(div);
+    });
+
+    syncReviewSelectionUi();
+
+    const totalPages = Math.max(1, Math.ceil(res.total / res.page_size));
+    $("reviewPagination").innerHTML = `
+      <button class="btn btn-secondary btn-sm" id="revPrevBtn" ${state.reviewPage <= 1 ? "disabled" : ""}>上一页</button>
+      <span class="muted">第 ${state.reviewPage} / ${totalPages} 页（共 ${res.total} 题）</span>
+      <button class="btn btn-secondary btn-sm" id="revNextBtn" ${state.reviewPage >= totalPages ? "disabled" : ""}>下一页</button>
+    `;
+    $("revPrevBtn").onclick = () => {
+      if (state.reviewPage > 1) {
+        state.reviewPage--;
+        loadReview();
+      }
+    };
+    $("revNextBtn").onclick = () => {
+      if (state.reviewPage < totalPages) {
+        state.reviewPage++;
+        loadReview();
+      }
+    };
+  } catch (err) {
+    toast(`加载复习本失败: ${err.message}`, "err");
+  }
+}
+
+$("reviewSearchInput").addEventListener("input", (e) => {
+  state.reviewSearch = e.target.value;
+  state.reviewPage = 1;
+  state.flashcardIndex = 0;
+  loadReview();
+});
+$("reviewGroupSelect").addEventListener("change", (e) => {
+  state.reviewGroup = e.target.value;
+  state.reviewPage = 1;
+  state.flashcardIndex = 0;
+  loadReview();
+});
+$("reviewMasteryGroup").querySelectorAll(".seg-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    state.reviewMastery = btn.dataset.filter;
+    state.reviewPage = 1;
+    state.flashcardIndex = 0;
+    $("reviewMasteryGroup").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    loadReview();
+  });
+});
+$("reviewHideAnswerToggle").addEventListener("change", (e) => {
+  state.reviewHideAnswer = e.target.checked;
+  loadReview();
+});
+$("reviewModeGroup").querySelectorAll(".seg-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    state.reviewMode = btn.dataset.mode;
+    state.flashcardIndex = 0;
+    state.flashcardRevealed = false;
+    $("reviewModeGroup").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    loadReview();
+  });
+});
+
+$("reviewSelectAll").addEventListener("change", (e) => {
+  const checked = e.target.checked;
+  state.reviewItems.forEach((it) => {
+    if (checked) state.reviewSelected.add(it.id);
+    else state.reviewSelected.delete(it.id);
+  });
+  loadReview();
+});
+$("reviewBatchExportHtmlBtn").addEventListener("click", async () => {
+  const ids = Array.from(state.reviewSelected);
+  if (!ids.length) return;
+  await downloadReviewExport({ ids, format: "html", title: "OCS 精选复习讲义" });
+  toast("已导出所选复习讲义", "ok");
+});
+$("reviewBatchExportMdBtn").addEventListener("click", async () => {
+  const ids = Array.from(state.reviewSelected);
+  if (!ids.length) return;
+  await downloadReviewExport({ ids, format: "markdown", title: "OCS 精选复习笔记" });
+  toast("已导出所选 Markdown", "ok");
+});
+$("reviewBatchRemoveBtn").addEventListener("click", async () => {
+  const ids = Array.from(state.reviewSelected);
+  if (!ids.length) return;
+  const r = await apiFetch("/api/questions/batch-save", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids, is_saved: false }),
+  });
+  if (r.stats) renderStats(r.stats);
+  state.reviewSelected.clear();
+  loadReview();
+  toast(`已移出 ${r.updated} 道题`, "info");
+});
+
+$("reviewExportHtmlBtn").addEventListener("click", async () => {
+  await downloadReviewExport({
+    saved_only: true,
+    review_group: state.reviewGroup,
+    format: "html",
+    title: state.reviewGroup ? `OCS 复习讲义 - ${state.reviewGroup}` : "OCS 错题与重点复习讲义",
+  });
+  toast("已导出 HTML 复习讲义", "ok");
+});
+$("reviewExportMdBtn").addEventListener("click", async () => {
+  await downloadReviewExport({
+    saved_only: true,
+    review_group: state.reviewGroup,
+    format: "markdown",
+    title: state.reviewGroup ? `OCS 复习笔记 - ${state.reviewGroup}` : "OCS 复习题库",
+  });
+  toast("已导出 Markdown", "ok");
+});
+$("reviewExportJsonBtn").addEventListener("click", async () => {
+  await downloadReviewExport({
+    saved_only: true,
+    review_group: state.reviewGroup,
+    format: "json",
+  });
+  toast("已导出 JSON", "ok");
+});
+
+window.addEventListener("keydown", (e) => {
+  if (state.activeTab !== "review" || state.reviewMode !== "flashcard") return;
+  const tag = (e.target?.tagName || "").toLowerCase();
+  if (tag === "input" || tag === "textarea" || tag === "select") return;
+  if (!$("questionModal").classList.contains("hidden")) return;
+  if (e.code === "Space") {
+    e.preventDefault();
+    state.flashcardRevealed = !state.flashcardRevealed;
+    renderFlashcard();
+  } else if (e.code === "ArrowRight") {
+    if (state.flashcardIndex < state.reviewItems.length - 1) {
+      state.flashcardIndex++;
+      state.flashcardRevealed = false;
+      renderFlashcard();
+    }
+  } else if (e.code === "ArrowLeft") {
+    if (state.flashcardIndex > 0) {
+      state.flashcardIndex--;
+      state.flashcardRevealed = false;
+      renderFlashcard();
+    }
+  }
 });
 
 const SOURCE_LABELS = {

@@ -42,6 +42,7 @@ a = Analysis(
         'app.answer_parser',
         'app.ocs_adapter',
         'app.model_registry',
+        'app.review_exporter',
     ],
     hookspath=[],
     hooksconfig={},
