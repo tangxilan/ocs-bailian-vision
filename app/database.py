@@ -422,6 +422,8 @@ class QuestionBankDB:
         review_note: str | None = None,
         mastered: bool | None = None,
         subject: str | None = None,
+        model: str | None = None,
+        source: str | None = None,
     ) -> dict[str, Any] | None:
         existing = self.get_question(q_id)
         if not existing:
@@ -440,13 +442,17 @@ class QuestionBankDB:
         new_note = review_note if review_note is not None else existing["review_note"]
         new_mastered = (1 if mastered else 0) if mastered is not None else (1 if existing["mastered"] else 0)
         new_subject = subject.strip() if subject is not None else existing.get("subject", "")
+        new_model = model if model is not None else existing.get("model", "")
         new_key = compute_cache_key(
             new_type, new_title, new_options, existing.get("image_hashes", [])
         )
         content_changed = any(
             x is not None for x in (q_type, title, options, answer, analysis)
         )
-        new_source = "manual" if content_changed else existing.get("source", "bailian")
+        if source is not None:
+            new_source = source
+        else:
+            new_source = "manual" if content_changed else existing.get("source", "bailian")
         now = _now_iso()
 
         with self._lock, self._connect() as conn:
@@ -455,7 +461,7 @@ class QuestionBankDB:
                 UPDATE questions
                 SET cache_key = ?, q_type = ?, title = ?, options = ?, answer = ?, analysis = ?,
                     is_saved = ?, review_group = ?, review_note = ?, mastered = ?, subject = ?,
-                    source = ?, updated_at = ?
+                    model = ?, source = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -470,6 +476,7 @@ class QuestionBankDB:
                     new_note,
                     new_mastered,
                     new_subject,
+                    new_model,
                     new_source,
                     now,
                     q_id,
@@ -679,6 +686,19 @@ class QuestionBankDB:
                 (cur.lastrowid,),
             ).fetchone()
             return self._row_to_log(row)
+
+    def get_log(self, log_id: int) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT l.*, COALESCE(q.is_saved, 0) AS is_saved
+                FROM query_logs l
+                LEFT JOIN questions q ON l.question_id = q.id
+                WHERE l.id = ?
+                """,
+                (log_id,),
+            ).fetchone()
+            return self._row_to_log(row) if row else None
 
     def list_logs(self, limit: int = 100) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:

@@ -10,6 +10,7 @@ import math
 import re
 from dataclasses import dataclass
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -326,3 +327,85 @@ async def prepare_question_images(
                 return eff_title, eff_options, processed
 
     return sug_title or title_clean, sug_options or options_clean, []
+
+
+def save_processed_images(images: list[ProcessedImage], images_dir: Path) -> None:
+    """Persist full-resolution processed images to disk by SHA-256 for later re-think."""
+    if not images:
+        return
+    images_dir.mkdir(parents=True, exist_ok=True)
+    for img in images:
+        if not img.sha256 or not img.data_url:
+            continue
+        safe_sha = re.sub(r"[^a-fA-F0-9_-]", "", img.sha256)
+        if not safe_sha:
+            continue
+        ext = ".png" if img.data_url.startswith("data:image/png") else ".jpg"
+        target = images_dir / f"{safe_sha}{ext}"
+        if target.exists():
+            continue
+        raw = decode_data_url_to_bytes(img.data_url)
+        if raw:
+            target.write_bytes(raw)
+
+
+def load_processed_images_for_rethink(
+    image_hashes: list[str],
+    fallback_thumbnails: list[str],
+    images_dir: Path,
+) -> tuple[list[ProcessedImage], bool]:
+    """Load persisted full-res images for re-thinking; fall back to thumbnails for legacy rows.
+
+    Returns (images, used_full_images).
+    """
+    result: list[ProcessedImage] = []
+    used_full = False
+
+    for i, sha in enumerate(image_hashes):
+        safe_sha = re.sub(r"[^a-fA-F0-9_-]", "", str(sha or ""))
+        loaded_url = ""
+        if safe_sha and images_dir.exists():
+            for ext, mime in ((".png", "image/png"), (".jpg", "image/jpeg")):
+                candidate = images_dir / f"{safe_sha}{ext}"
+                if candidate.is_file():
+                    raw = candidate.read_bytes()
+                    if raw:
+                        b64 = base64.b64encode(raw).decode("ascii")
+                        loaded_url = f"data:{mime};base64,{b64}"
+                        used_full = True
+                        break
+        if not loaded_url and i < len(fallback_thumbnails) and fallback_thumbnails[i]:
+            loaded_url = fallback_thumbnails[i]
+        if loaded_url:
+            thumb_url = fallback_thumbnails[i] if i < len(fallback_thumbnails) else ""
+            result.append(
+                ProcessedImage(
+                    index=len(result) + 1,
+                    data_url=loaded_url,
+                    thumbnail_url=thumb_url,
+                    sha256=safe_sha,
+                    width=0,
+                    height=0,
+                    original_width=0,
+                    original_height=0,
+                )
+            )
+
+    if not result and fallback_thumbnails:
+        for thumb in fallback_thumbnails:
+            if not thumb:
+                continue
+            result.append(
+                ProcessedImage(
+                    index=len(result) + 1,
+                    data_url=thumb,
+                    thumbnail_url=thumb,
+                    sha256="",
+                    width=0,
+                    height=0,
+                    original_width=0,
+                    original_height=0,
+                )
+            )
+
+    return result, used_full

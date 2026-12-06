@@ -19,6 +19,7 @@ const state = {
   ocsJsonText: "",
   fetchedModels: [],
   modelSnapshot: null,
+  rethinkTarget: null,
   subjectCfg: {
     builtin_subjects: [],
     custom_subjects: [],
@@ -135,6 +136,9 @@ function buildLogCard(log) {
     log.status !== "error" && log.answer
       ? `<button type="button" class="btn-star ${log.is_saved ? "saved" : ""}">${log.is_saved ? "★ 已收藏" : "☆ 收藏复习"}</button>`
       : "";
+  const rethinkBtnHtml = log.title
+    ? `<button type="button" class="btn-rethink" title="换用更强模型或提升推理预算重新思考此题">🔄 重思考</button>`
+    : "";
 
   div.innerHTML = `
     <div class="q-meta">
@@ -146,6 +150,7 @@ function buildLogCard(log) {
         ${statusBadge}
       </div>
       <div class="q-meta-right muted">
+        ${rethinkBtnHtml}
         ${saveBtnHtml}
         <span>${log.latency_ms ?? 0} ms</span>
         <span>${escapeHtml(log.created_at || "")}</span>
@@ -165,6 +170,13 @@ function buildLogCard(log) {
   div.querySelectorAll(".thumb-wrap").forEach((t) => {
     t.addEventListener("click", () => openLightbox(t.dataset.src));
   });
+
+  const rethinkBtn = div.querySelector(".btn-rethink");
+  if (rethinkBtn) {
+    rethinkBtn.addEventListener("click", () =>
+      openRethinkModal({ kind: "log", logId: log.id, qId: log.question_id, item: log })
+    );
+  }
 
   const starBtn = div.querySelector(".btn-star");
   if (starBtn) {
@@ -337,6 +349,7 @@ async function loadBank() {
           </div>
           <div class="q-meta-right">
             <button type="button" class="btn-star ${item.is_saved ? "saved" : ""}">${item.is_saved ? "★ 已收藏" : "☆ 收藏"}</button>
+            <button class="btn btn-secondary btn-sm rethink-btn">🔄 重思考</button>
             <button class="btn btn-secondary btn-sm edit-btn">编辑</button>
             <button class="btn btn-danger-ghost btn-sm del-btn">删除</button>
           </div>
@@ -367,6 +380,9 @@ async function loadBank() {
       });
       div.querySelectorAll(".thumb-wrap").forEach((t) =>
         t.addEventListener("click", () => openLightbox(t.dataset.src))
+      );
+      div.querySelector(".rethink-btn").addEventListener("click", () =>
+        openRethinkModal({ kind: "question", qId: item.id, item })
       );
       div.querySelector(".edit-btn").addEventListener("click", () => openQuestionModal(item));
       div.querySelector(".del-btn").addEventListener("click", async () => {
@@ -635,6 +651,7 @@ function renderFlashcard() {
         ${item.mastered ? `<span class="badge badge-mastered">已掌握</span>` : `<span class="badge badge-cache">待复习</span>`}
       </div>
       <div class="q-meta-right">
+        <button class="btn btn-secondary btn-sm" id="fcRethinkBtn">🔄 重新思考</button>
         <button class="btn btn-secondary btn-sm" id="fcEditNoteBtn">编辑笔记</button>
       </div>
     </div>
@@ -690,6 +707,8 @@ function renderFlashcard() {
       renderFlashcard();
     }
   };
+  $("fcRethinkBtn").onclick = () =>
+    openRethinkModal({ kind: "question", qId: item.id, item });
   $("fcEditNoteBtn").onclick = () => openQuestionModal(item);
   $("fcMasterBtn").onclick = async () => {
     const nextMastered = !item.mastered;
@@ -763,6 +782,7 @@ async function loadReview() {
           </div>
           <div class="q-meta-right">
             <button class="btn btn-secondary btn-sm master-btn">${item.mastered ? "取消掌握" : "✓ 已掌握"}</button>
+            <button class="btn btn-secondary btn-sm rethink-btn">🔄 重思考</button>
             <button class="btn btn-secondary btn-sm edit-btn">编辑/笔记</button>
             <button class="btn btn-danger-ghost btn-sm unsave-btn">移出</button>
           </div>
@@ -799,6 +819,9 @@ async function loadReview() {
         if (r.stats) renderStats(r.stats);
         loadReview();
       });
+      div.querySelector(".rethink-btn").addEventListener("click", () =>
+        openRethinkModal({ kind: "question", qId: item.id, item })
+      );
       div.querySelector(".edit-btn").addEventListener("click", () => openQuestionModal(item));
       div.querySelector(".unsave-btn").addEventListener("click", async () => {
         const r = await apiFetch(`/api/questions/${item.id}/review`, {
@@ -1536,3 +1559,145 @@ loadLogsAndStats();
 loadSubjectConfig();
 connectSSE();
 setInterval(refreshHealth, 15000);
+
+/* ---------- Single-Question Rethink Modal ---------- */
+async function renderRethinkModelChips(hasImages) {
+  const row = $("rethinkModelChips");
+  if (!row) return;
+  if (!state.modelSnapshot) {
+    await loadModelStatus();
+  }
+  const snap = state.modelSnapshot || {};
+  const list = hasImages ? (snap.vision_presets || []) : (snap.text_presets || []);
+  const fallback = hasImages
+    ? [
+        { id: "qwen3-vl-plus", label: "qwen3-vl-plus (推荐)" },
+        { id: "qwen-vl-max-latest", label: "qwen-vl-max-latest" },
+        { id: "qwen3.5-plus", label: "qwen3.5-plus" },
+      ]
+    : [
+        { id: "qwen4-max", label: "qwen4-max (旗舰)" },
+        { id: "qwen3-max", label: "qwen3-max" },
+        { id: "qwen-max-latest", label: "qwen-max-latest" },
+        { id: "qwen3.5-plus", label: "qwen3.5-plus" },
+      ];
+  const presets = list.length ? list : fallback;
+  row.innerHTML = "";
+
+  const resetChip = document.createElement("button");
+  resetChip.type = "button";
+  resetChip.className = "chip";
+  resetChip.textContent = "沿用默认模型";
+  resetChip.onclick = () => {
+    $("rethinkModelInput").value = "";
+  };
+  row.appendChild(resetChip);
+
+  presets.forEach((p) => {
+    const id = typeof p === "string" ? p : p.id;
+    const label = typeof p === "string" ? p : (p.label || p.id);
+    if (!id) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chip";
+    btn.textContent = label;
+    btn.onclick = () => {
+      $("rethinkModelInput").value = id;
+    };
+    row.appendChild(btn);
+  });
+}
+
+async function openRethinkModal(target) {
+  state.rethinkTarget = target;
+  const item = target.item || {};
+  const title = item.title || "";
+  const options = item.options || "";
+  $("rethinkSummary").textContent = options ? `${title}\n${options}` : title;
+  $("rethinkThumbs").innerHTML = renderThumbsHtml(item.image_thumbnails || []);
+  $("rethinkThumbs").querySelectorAll(".thumb-wrap").forEach((t) => {
+    t.addEventListener("click", () => openLightbox(t.dataset.src));
+  });
+  $("rethinkOldAnswer").textContent = item.answer || (item.error_msg ? `(原记录失败: ${item.error_msg})` : "(暂无答案)");
+  $("rethinkModelInput").value = "";
+  $("rethinkBudget").value = "4096";
+  $("rethinkHint").value = "";
+  const resBox = $("rethinkResultBox");
+  resBox.classList.add("hidden");
+  resBox.innerHTML = "";
+  $("rethinkRunBtn").disabled = false;
+  $("rethinkRunBtn").textContent = "开始重新思考并更新答案";
+  $("rethinkModal").classList.remove("hidden");
+  await renderRethinkModelChips(!!(item.image_thumbnails && item.image_thumbnails.length));
+}
+
+$("rethinkModalClose")?.addEventListener("click", () => $("rethinkModal").classList.add("hidden"));
+$("rethinkCancel")?.addEventListener("click", () => $("rethinkModal").classList.add("hidden"));
+$("rethinkRunBtn")?.addEventListener("click", async () => {
+  const target = state.rethinkTarget;
+  if (!target) return;
+  const btn = $("rethinkRunBtn");
+  const model = ($("rethinkModelInput").value || "").trim();
+  const budget = parseInt($("rethinkBudget").value || "4096", 10);
+  const hint = ($("rethinkHint").value || "").trim();
+
+  btn.disabled = true;
+  btn.textContent = "正在深度思考计算中...";
+  try {
+    const endpoint =
+      target.kind === "log"
+        ? `/api/logs/${target.logId}/rethink`
+        : `/api/questions/${target.qId}/rethink`;
+    const r = await apiFetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: model || null,
+        thinking_budget: Number.isNaN(budget) ? 4096 : budget,
+        hint,
+      }),
+    });
+
+    const newItem = r.item || {};
+    const box = $("rethinkResultBox");
+    box.classList.remove("hidden");
+    const imgBadge = r.used_full_images
+      ? `<span class="badge badge-vision">已使用磁盘高清原图</span>`
+      : newItem.has_images
+        ? `<span class="badge badge-cache">旧版记录 · 使用缩略图重算</span>`
+        : `<span class="badge">纯文本推理</span>`;
+    box.innerHTML = `
+      <div class="q-meta" style="margin-bottom:6px;">
+        <div class="q-meta-left">
+          <span class="badge badge-success">重新思考完成 · ${escapeHtml(newItem.model || "")}</span>
+          ${imgBadge}
+        </div>
+        <span class="muted">${r.latency_ms ?? 0} ms</span>
+      </div>
+      <div class="rethink-compare">
+        <div class="rethink-diff-card"><strong>原答案：</strong>\n${escapeHtml(r.old_answer || "(空)")}</div>
+        <div class="rethink-diff-card new"><strong>新答案（已更新缓存）：</strong>\n${escapeHtml(newItem.answer || "")}</div>
+      </div>
+      ${newItem.analysis ? `<div class="q-analysis" style="margin-top:8px;">新解析：${escapeHtml(newItem.analysis)}</div>` : ""}
+    `;
+    $("rethinkOldAnswer").textContent = newItem.answer || "";
+    if (r.stats) renderStats(r.stats);
+
+    // Sync local UI state immediately
+    if (target.item) {
+      target.item.answer = newItem.answer;
+      target.item.analysis = newItem.analysis;
+      target.item.model = newItem.model;
+      target.item.subject = newItem.subject;
+    }
+    loadLogsAndStats();
+    if (state.activeTab === "bank") loadBank();
+    if (state.activeTab === "review") loadReview();
+    toast("重新思考完成，已更新题库答案与缓存", "ok");
+  } catch (err) {
+    toast(`重新思考失败：${err.message}`, "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "再次重新思考";
+  }
+});

@@ -10,7 +10,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app.bailian_client import BailianClient
+from app.bailian_client import BailianClient, BailianResponse
 from app.main import create_app
 
 
@@ -353,3 +353,140 @@ def test_never_leak_reasoning_content_and_retry_without_thinking(tmp_path: Path)
     assert fake.payloads[0]["enable_thinking"] is True
     assert fake.payloads[0]["thinking_budget"] == 2048
     assert fake.payloads[1]["enable_thinking"] is False
+
+
+def test_single_question_rethink_uses_full_res_image_and_updates_cache(tmp_path):
+    import base64
+    from io import BytesIO
+    from PIL import Image
+
+    class RethinkFakeClient:
+        def __init__(self) -> None:
+            self.calls: list[dict] = []
+
+        async def solve(self, config, q_type, title, options, images):
+            self.calls.append(
+                {
+                    "vision_model": config.vision_model,
+                    "text_model": config.text_model,
+                    "thinking_budget": config.thinking_budget,
+                    "max_tokens": config.max_tokens,
+                    "title": title,
+                    "images": images,
+                }
+            )
+            if len(self.calls) == 1:
+                return BailianResponse(
+                    answer="2614.00",
+                    analysis="第一次初次计算",
+                    raw_text="",
+                    model=config.vision_model,
+                    subject="工程热力学",
+                )
+            return BailianResponse(
+                answer="2615.20",
+                analysis=f"深度重算第{len(self.calls)}次",
+                raw_text="",
+                model=config.vision_model,
+                subject="工程热力学",
+            )
+
+    # Create a large crisp 640x480 PNG image (> 180px thumbnail limit)
+    buf = BytesIO()
+    img = Image.new("RGB", (640, 480), color=(240, 248, 255))
+    img.save(buf, format="PNG")
+    data_url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+    fake = RethinkFakeClient()
+    app = create_app(
+        config_path=tmp_path / "config.json",
+        db_path=tmp_path / "bank.db",
+        bailian_client=fake,
+    )
+    client = TestClient(app)
+
+    # 1. Initial query persists full-res image to tmp_path/images/
+    r1 = client.post(
+        "/api/query",
+        json={
+            "type": "completion",
+            "title": "查表计算热量 [图片1]",
+            "images": [data_url],
+        },
+    )
+    assert r1.status_code == 200
+    assert r1.json()["answer"] == "2614.00"
+    saved_images = list((tmp_path / "images").glob("*"))
+    assert len(saved_images) == 1
+
+    # 2. Mark question saved with review metadata before rethinking
+    q_list = client.get("/api/questions").json()["items"]
+    assert len(q_list) == 1
+    q_id = q_list[0]["id"]
+    client.patch(
+        f"/api/questions/{q_id}/review",
+        json={
+            "is_saved": True,
+            "review_group": "工程热力学",
+            "review_note": "易错查表题",
+            "mastered": True,
+        },
+    )
+
+    # 3. Single-question rethink with model override, higher budget, and hint
+    rt = client.post(
+        f"/api/questions/{q_id}/rethink",
+        json={
+            "model": "qwen4-max",
+            "thinking_budget": 8192,
+            "hint": "注意表头右侧 2.0MPa 列",
+        },
+    )
+    assert rt.status_code == 200
+    rt_data = rt.json()
+    assert rt_data["ok"] is True
+    assert rt_data["used_full_images"] is True
+    assert rt_data["old_answer"] == "2614.00"
+    assert rt_data["item"]["answer"] == "2615.20"
+    assert rt_data["item"]["model"] == "qwen4-max"
+    assert rt_data["item"]["source"] == "bailian"
+    assert rt_data["item"]["is_saved"] is True
+    assert rt_data["item"]["review_group"] == "工程热力学"
+    assert rt_data["item"]["review_note"] == "易错查表题"
+    assert rt_data["item"]["mastered"] is True
+
+    # Verify fake client received full-res 640x480 image, overridden model, budget, and hint
+    second_call = fake.calls[1]
+    assert second_call["vision_model"] == "qwen4-max"
+    assert second_call["thinking_budget"] == 8192
+    assert second_call["max_tokens"] >= 8192
+    assert "2.0MPa" in second_call["title"]
+    assert len(second_call["images"]) == 1
+    decoded_url = second_call["images"][0].data_url
+    raw_b64 = decoded_url.split(",", 1)[1]
+    rethink_pil = Image.open(BytesIO(base64.b64decode(raw_b64)))
+    assert rethink_pil.size == (640, 480)
+
+    # 4. Subsequent /api/query hits updated cache with new answer
+    r_cached = client.post(
+        "/api/query",
+        json={
+            "type": "completion",
+            "title": "查表计算热量 [图片1]",
+            "images": [data_url],
+        },
+    )
+    assert r_cached.status_code == 200
+    assert r_cached.json()["cache_hit"] is True
+    assert r_cached.json()["answer"] == "2615.20"
+
+    # 5. Also verify /api/logs/{log_id}/rethink works cleanly
+    logs = client.get("/api/logs").json()["items"]
+    assert len(logs) >= 1
+    log_rt = client.post(
+        f"/api/logs/{logs[0]['id']}/rethink",
+        json={"model": "qwen4-max", "thinking_budget": 4096, "hint": ""},
+    )
+    assert log_rt.status_code == 200
+    assert log_rt.json()["ok"] is True
+    assert log_rt.json()["used_full_images"] is True

@@ -623,6 +623,52 @@
     </div>
   </div>
 
+  <!-- Single-Question Deep Rethink Modal -->
+  <div class="modal-backdrop hidden" id="rethinkModal">
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <h3>单题深度重新思考 (Re-think)</h3>
+        <button class="btn-icon" id="rethinkModalClose">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="rethink-summary" id="rethinkSummary"></div>
+        <div id="rethinkThumbs"></div>
+        <div class="form-group" style="margin-top:10px;">
+          <label>当前记录答案</label>
+          <div class="rethink-old-box" id="rethinkOldAnswer"></div>
+        </div>
+        <div class="form-group">
+          <label>临时指定推理模型（仅本次重算生效，不改全局默认配置）</label>
+          <div class="preset-row" id="rethinkModelChips"></div>
+          <input type="text" id="rethinkModelInput" class="input" placeholder="留空沿用当前配置模型；可点上方标签选择更强模型（如 qwen4-max）" />
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>深度思考预算 (Thinking Budget)</label>
+            <select id="rethinkBudget" class="input">
+              <option value="4096">标准深度思考 (4096 tokens · 推荐)</option>
+              <option value="8192">极限深度推理 (8192 tokens · 复杂计算题)</option>
+              <option value="16384">超长推导 (16384 tokens · 极难压轴题)</option>
+              <option value="0">关闭思考直接作答 (0)</option>
+            </select>
+          </div>
+          <div class="form-group checkbox-bottom">
+            <span class="muted" id="rethinkImageHint">优先自动读取磁盘保存的原图进行高清重算</span>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>人工补充 / 纠错提示（可选）</label>
+          <textarea id="rethinkHint" class="textarea" rows="2" placeholder="例如：注意读取表格右侧 2.0MPa 对应列；或：所有保留小数请严格按题意四舍五入"></textarea>
+        </div>
+        <div class="rethink-result hidden" id="rethinkResultBox"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="rethinkCancel">关闭</button>
+        <button class="btn btn-primary" id="rethinkRunBtn">开始重新思考并更新答案</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Lightbox Modal -->
   <div class="modal-backdrop hidden" id="lightboxModal">
     <div class="lightbox-wrap">

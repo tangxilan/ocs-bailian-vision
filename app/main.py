@@ -20,7 +20,12 @@ from . import __version__
 from .bailian_client import BailianClient
 from .config import ConfigManager, RESOURCE_DIR
 from .database import QuestionBankDB, compute_cache_key
-from .image_processor import clean_sentinel, prepare_question_images
+from .image_processor import (
+    clean_sentinel,
+    load_processed_images_for_rethink,
+    prepare_question_images,
+    save_processed_images,
+)
 from .model_registry import ModelRegistry
 from .ocs_adapter import (
     build_ocs_wrapper_config,
@@ -147,6 +152,12 @@ class SyncModelsPayload(BaseModel):
     apply: bool | None = None
 
 
+class RethinkPayload(BaseModel):
+    model: str | None = None
+    thinking_budget: int | None = Field(default=None, ge=0, le=32768)
+    hint: str = Field(default="")
+
+
 def _check_query_auth(request: Request, api_token: str) -> None:
     if not api_token:
         return
@@ -167,6 +178,7 @@ def create_app(
     """Application factory supporting isolated paths/clients for testing."""
     cfg_mgr = ConfigManager(config_path=config_path)
     db = QuestionBankDB(db_path=db_path)
+    images_dir = db.db_path.parent / "images"
     client = bailian_client or BailianClient(max_concurrency=cfg_mgr.get().max_concurrency)
     cache_path = (db_path.parent / "models_cache.json") if db_path else None
     model_registry = ModelRegistry(cache_path=cache_path)
@@ -220,6 +232,7 @@ def create_app(
     app.state.bailian_client = client
     app.state.model_registry = model_registry
     app.state.bus = bus
+    app.state.images_dir = images_dir
 
     app.add_middleware(
         CORSMiddleware,
@@ -281,6 +294,8 @@ def create_app(
 
         image_hashes = [img.sha256 for img in processed_images]
         image_thumbs = [img.thumbnail_url for img in processed_images]
+        if processed_images:
+            save_processed_images(processed_images, images_dir)
         cache_key = compute_cache_key(q_type, eff_title, eff_options, image_hashes)
 
         # 1. Cache lookup
@@ -600,6 +615,145 @@ def create_app(
         if not saved:
             raise HTTPException(status_code=404, detail="无法保存该记录（记录不存在或无有效答案）")
         return {"ok": True, "item": saved, "stats": db.get_stats()}
+
+    async def _rethink_question_obj(
+        q: dict[str, Any], payload: RethinkPayload
+    ) -> dict[str, Any]:
+        cfg = cfg_mgr.get()
+        temp_cfg = cfg.model_copy(deep=True)
+        model_override = (payload.model or "").strip()
+        if model_override:
+            temp_cfg.vision_model = model_override
+            temp_cfg.text_model = model_override
+        budget = (
+            payload.thinking_budget
+            if payload.thinking_budget is not None
+            else max(int(cfg.thinking_budget or 2048), 4096)
+        )
+        temp_cfg.enable_thinking = budget > 0
+        temp_cfg.thinking_budget = budget
+        temp_cfg.max_tokens = max(int(cfg.max_tokens or 4096), 8192)
+
+        rethink_images, used_full_images = load_processed_images_for_rethink(
+            image_hashes=q.get("image_hashes") or [],
+            fallback_thumbnails=q.get("image_thumbnails") or [],
+            images_dir=images_dir,
+        )
+
+        hint = (payload.hint or "").strip()
+        solve_title = q["title"]
+        if hint:
+            solve_title = f"{solve_title}\n\n[人工补充/纠错提示]：{hint}"
+
+        t0 = time.perf_counter()
+        try:
+            res = await client.solve(
+                config=temp_cfg,
+                q_type=q["q_type"],
+                title=solve_title,
+                options=q.get("options", ""),
+                images=rethink_images,
+            )
+            if not res.answer:
+                raise RuntimeError("模型未返回有效答案")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            latency_ms = int((time.perf_counter() - t0) * 1000)
+            used_model = (
+                temp_cfg.vision_model if rethink_images else temp_cfg.text_model
+            )
+            err_log = db.add_log(
+                q_type=q["q_type"],
+                title=q["title"],
+                options=q.get("options", ""),
+                answer="",
+                analysis="",
+                image_thumbnails=q.get("image_thumbnails") or [],
+                model=used_model,
+                cache_hit=False,
+                status="error",
+                error_msg=str(exc),
+                latency_ms=latency_ms,
+                question_id=q["id"],
+                subject=q.get("subject", ""),
+            )
+            await bus.publish("query_log", {"log": err_log, "stats": db.get_stats()})
+            raise HTTPException(status_code=502, detail=f"重新思考失败: {exc}") from exc
+
+        old_answer = q.get("answer", "")
+        old_analysis = q.get("analysis", "")
+        new_subject = res.subject or q.get("subject", "")
+        updated = db.update_question(
+            q["id"],
+            answer=res.answer,
+            analysis=res.analysis,
+            subject=new_subject,
+            model=res.model,
+            source="bailian",
+        )
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        log_entry = db.add_log(
+            q_type=q["q_type"],
+            title=q["title"],
+            options=q.get("options", ""),
+            answer=res.answer,
+            analysis=res.analysis,
+            image_thumbnails=q.get("image_thumbnails") or [],
+            model=res.model,
+            cache_hit=False,
+            status="success",
+            latency_ms=latency_ms,
+            prompt_tokens=res.prompt_tokens,
+            completion_tokens=res.completion_tokens,
+            question_id=q["id"],
+            subject=new_subject,
+        )
+        await bus.publish("query_log", {"log": log_entry, "stats": db.get_stats()})
+        return {
+            "ok": True,
+            "old_answer": old_answer,
+            "old_analysis": old_analysis,
+            "item": updated,
+            "latency_ms": latency_ms,
+            "used_full_images": used_full_images,
+            "stats": db.get_stats(),
+        }
+
+    @app.post("/api/questions/{q_id}/rethink")
+    async def rethink_question(
+        q_id: int, payload: RethinkPayload = Body(default_factory=RethinkPayload)
+    ):
+        q = db.get_question(q_id)
+        if not q:
+            raise HTTPException(status_code=404, detail="题目不存在")
+        return await _rethink_question_obj(q, payload)
+
+    @app.post("/api/logs/{log_id}/rethink")
+    async def rethink_log(
+        log_id: int, payload: RethinkPayload = Body(default_factory=RethinkPayload)
+    ):
+        log = db.get_log(log_id)
+        if not log:
+            raise HTTPException(status_code=404, detail="记录不存在")
+        q = db.get_question(log["question_id"]) if log.get("question_id") else None
+        if not q:
+            title = (log.get("title") or "").strip()
+            if not title:
+                raise HTTPException(status_code=404, detail="该记录没有有效题干，无法重新思考")
+            q = db.upsert_question(
+                q_type=log.get("q_type") or "single",
+                title=title,
+                raw_title=title,
+                options=log.get("options") or "",
+                answer=log.get("answer") or "",
+                analysis=log.get("analysis") or "",
+                image_thumbnails=log.get("image_thumbnails") or [],
+                model=log.get("model") or "",
+                source="bailian",
+                subject=log.get("subject") or "",
+            )
+        return await _rethink_question_obj(q, payload)
 
     @app.get("/api/review/groups")
     async def list_review_groups():
