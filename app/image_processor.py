@@ -119,7 +119,7 @@ def decode_data_url_to_bytes(item: str) -> bytes | None:
         return None
 
 
-def _encode_image_data_url(img: Image.Image, fmt: str, quality: int = 88) -> str:
+def _encode_image_data_url(img: Image.Image, fmt: str, quality: int = 92) -> str:
     buf = BytesIO()
     if fmt == "PNG":
         img.save(buf, format="PNG", optimize=True)
@@ -136,7 +136,7 @@ def process_image_bytes(
     index: int,
     white_bg: bool = True,
     min_dim: int = 28,
-    max_dim: int = 1536,
+    max_dim: int = 2048,
 ) -> ProcessedImage:
     """Decode, composite transparency onto white, resize bounds, and create thumbnail."""
     sha256 = hashlib.sha256(raw_bytes).hexdigest()
@@ -181,8 +181,15 @@ def process_image_bytes(
         img = img.resize((new_w, new_h), Image.Resampling.LANCZOS)
         w, h = img.size
 
-    fmt = "PNG" if (w * h <= 360_000) else "JPEG"
-    data_url = _encode_image_data_url(img, fmt=fmt, quality=88)
+    # Prefer lossless PNG for dense tables/formulas; fall back to high-quality JPEG only if huge.
+    if w * h <= 2_500_000:
+        png_url = _encode_image_data_url(img, fmt="PNG")
+        if len(png_url) <= 4_800_000:
+            data_url = png_url
+        else:
+            data_url = _encode_image_data_url(img, fmt="JPEG", quality=92)
+    else:
+        data_url = _encode_image_data_url(img, fmt="JPEG", quality=92)
 
     # Thumbnail for monitor/bank storage
     thumb = img.copy()

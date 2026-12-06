@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import time
 from dataclasses import dataclass
 from io import BytesIO
@@ -76,6 +77,7 @@ class BailianResponse:
 
 
 def _extract_message_text(data: dict[str, Any]) -> str:
+    """Extract final message.content only; never fall back to raw reasoning_content."""
     choices = data.get("choices") or []
     if not choices:
         return ""
@@ -93,9 +95,6 @@ def _extract_message_text(data: dict[str, Any]) -> str:
         joined = "".join(parts).strip()
         if joined:
             return joined
-    reasoning = msg.get("reasoning_content")
-    if isinstance(reasoning, str) and reasoning.strip():
-        return reasoning.strip()
     return ""
 
 
@@ -170,6 +169,87 @@ class BailianClient:
                     raise RuntimeError(f"百炼 API 请求失败: {last_error}")
                 raise RuntimeError("百炼 API 请求失败")
 
+    async def _post_chat_completions_stream(
+        self,
+        config: AppConfig,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Streaming fallback for models requiring stream=True; collects delta.content only."""
+        base_url = (config.bailian_base_url or "https://dashscope.aliyuncs.com/compatible-mode/v1").rstrip("/")
+        url = f"{base_url}/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {config.bailian_api_key}",
+            "Content-Type": "application/json",
+        }
+        stream_payload = dict(payload)
+        stream_payload["stream"] = True
+        stream_payload["stream_options"] = {"include_usage": True}
+
+        sem = self._get_semaphore(config.max_concurrency)
+        content_parts: list[str] = []
+        usage: dict[str, Any] = {}
+        model_name = payload.get("model", "")
+
+        async with sem:
+            async with httpx.AsyncClient(timeout=config.timeout_seconds) as client:
+                async with client.stream("POST", url, headers=headers, json=stream_payload) as resp:
+                    if resp.status_code >= 400:
+                        raw_err = await resp.aread()
+                        raise RuntimeError(
+                            f"百炼 API 请求失败 ({resp.status_code}): {raw_err.decode('utf-8', 'ignore')[:400]}"
+                        )
+                    async for line in resp.aiter_lines():
+                        s = line.strip()
+                        if not s or not s.startswith("data:"):
+                            continue
+                        chunk_str = s[5:].strip()
+                        if chunk_str == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(chunk_str)
+                        except Exception:
+                            continue
+                        if chunk.get("model"):
+                            model_name = chunk["model"]
+                        if chunk.get("usage"):
+                            usage = chunk["usage"]
+                        choices = chunk.get("choices") or []
+                        if choices:
+                            delta = choices[0].get("delta") or {}
+                            if isinstance(delta.get("content"), str):
+                                content_parts.append(delta["content"])
+
+        return {
+            "model": model_name,
+            "choices": [{"message": {"content": "".join(content_parts)}}],
+            "usage": usage,
+        }
+
+    async def _call_with_thinking_compat(
+        self,
+        config: AppConfig,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Send chat completion, gracefully adapting if model rejects thinking params or requires stream."""
+        try:
+            return await self._post_chat_completions(config, payload)
+        except RuntimeError as exc:
+            err_low = str(exc).lower()
+            if "400" in err_low and "stream" in err_low and (
+                "enable_thinking" in err_low or "only support stream" in err_low or "streaming" in err_low
+            ):
+                return await self._post_chat_completions_stream(config, payload)
+            if "400" in err_low and (
+                "enable_thinking" in err_low or "thinking_budget" in err_low
+            ):
+                stripped = {
+                    k: v
+                    for k, v in payload.items()
+                    if k not in ("enable_thinking", "thinking_budget")
+                }
+                return await self._post_chat_completions(config, stripped)
+            raise
+
     async def solve(
         self,
         config: AppConfig,
@@ -210,13 +290,31 @@ class BailianClient:
                 {"role": "user", "content": user_content},
             ],
             "temperature": config.temperature,
-            "max_tokens": config.max_tokens,
+            "max_tokens": max(config.max_tokens, config.thinking_budget + 1024)
+            if config.enable_thinking
+            else config.max_tokens,
+            "enable_thinking": bool(config.enable_thinking),
         }
+        if config.enable_thinking:
+            payload["thinking_budget"] = config.thinking_budget
 
-        data = await self._post_chat_completions(config, payload)
+        data = await self._call_with_thinking_compat(config, payload)
         raw_text = _extract_message_text(data)
+
+        # If thinking exhausted tokens or produced empty content, retry once without thinking
+        if not raw_text and config.enable_thinking:
+            fallback_payload = {
+                "model": model,
+                "messages": payload["messages"],
+                "temperature": config.temperature,
+                "max_tokens": max(config.max_tokens, 2048),
+                "enable_thinking": False,
+            }
+            data = await self._call_with_thinking_compat(config, fallback_payload)
+            raw_text = _extract_message_text(data)
+
         if not raw_text:
-            raise RuntimeError("百炼模型返回空内容，请检查模型名称或配额。")
+            raise RuntimeError("百炼模型未输出最终答案（思考过程可能超出字数限制），建议调大 max_tokens 或关闭深度思考。")
 
         answer, analysis = parse_and_normalize_answer(raw_text, q_type, options)
         ai_subject = extract_subject_from_raw(raw_text)
@@ -246,9 +344,10 @@ class BailianClient:
             "model": config.text_model or "qwen3.8-flash",
             "messages": [{"role": "user", "content": "请只回复：OK"}],
             "temperature": 0.0,
-            "max_tokens": 32,
+            "max_tokens": 64,
+            "enable_thinking": False,
         }
-        text_data = await self._post_chat_completions(config, text_payload)
+        text_data = await self._call_with_thinking_compat(config, text_payload)
         result["text"] = {
             "model": text_data.get("model") or config.text_model,
             "reply": _extract_message_text(text_data),
@@ -270,9 +369,10 @@ class BailianClient:
                     }
                 ],
                 "temperature": 0.0,
-                "max_tokens": 32,
+                "max_tokens": 64,
+                "enable_thinking": False,
             }
-            vision_data = await self._post_chat_completions(config, vision_payload)
+            vision_data = await self._call_with_thinking_compat(config, vision_payload)
             result["vision"] = {
                 "model": vision_data.get("model") or config.vision_model,
                 "reply": _extract_message_text(vision_data),

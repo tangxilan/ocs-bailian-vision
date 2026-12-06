@@ -12,6 +12,10 @@ _ANSWER_LABEL_RE = re.compile(
 )
 _BARE_LETTER_RE = re.compile(r"^(?:选项\s*)?([A-Ha-h])(?:\s*[\.、．:：])?$")
 _MULTI_LETTERS_RE = re.compile(r"^(?:选项\s*)?([A-Ha-h](?:[\s,，、;#|/&+]*[A-Ha-h])+)$")
+_COMPLETION_SLOT_PREFIX_RE = re.compile(
+    r"^\s*(?:第\s*\d+\s*空\s*[:：]?|空\s*\d+\s*[:：]?|\(\d+\)\s*[:：]?|（\d+）\s*[:：]?|\d+\s*[、:：\)]\s*)"
+)
+_BLANK_PATTERN_RE = re.compile(r"[(（]\s*[)）]|_{2,}|＿{2,}")
 
 _JUDGEMENT_TRUE = {
     "对",
@@ -92,6 +96,13 @@ def _get_option_by_letter(
     return None
 
 
+def count_completion_blanks(title: str) -> int:
+    """Count empty parentheses or underscore blanks in a completion question stem."""
+    if not title:
+        return 0
+    return len(_BLANK_PATTERN_RE.findall(title))
+
+
 def build_prompts(
     q_type: str,
     title: str,
@@ -105,16 +116,17 @@ def build_prompts(
         "你是一个高精度网课自动答题助手，专门服务于 OCS 网课助手。",
         "必须严格遵守以下答案格式规则，否则脚本无法自动勾选或填写：",
         "1. 输出必须是合法 JSON 对象：{\"answer\": \"...\", \"analysis\": \"一句话简短解析\", \"subject\": \"所属学科\"}，不要输出额外多余前缀。",
-        "2. 如果题目或选项中包含 [图片1]、[图片2] 等占位符，它们严格对应附带的编号图片。",
-        "3. 单选题 (single)：answer 必须输出正确选项的完整原文内容（不要只写 A/B/C/D，也不要带 'A.' 等选项前缀；若正确选项包含图片占位符如 [图片2]，请原样保留 [图片2]）。",
-        "4. 多选题 (multiple)：answer 必须输出所有正确选项的原文内容，严格使用 # 拼接（例如：选项1#选项2；若选项是图片占位符，如 [图片1]#[图片3]）。",
-        "5. 判断题 (judgement)：answer 只能输出 正确 或 错误。",
-        "6. 填空题 (completion)：answer 按空顺序给出答案文本，多个空之间严格使用 # 拼接（例如：答案1#答案2）。",
-        "7. 未知题型 (unknown)：如果有选项，请输出正确选项的原文（多选则用 # 拼接）；无选项则给出简明最终答案。",
+        "2. answer 字段必须只包含最精简的最终答案，绝对不能包含思考过程、推理步骤、英文草稿或多余解释！",
+        "3. 如果题目或选项中包含 [图片1]、[图片2] 等占位符，它们严格对应附带的编号图片。",
+        "4. 单选题 (single)：answer 必须输出正确选项的完整原文内容（不要只写 A/B/C/D，也不要带 'A.' 等选项前缀；若正确选项包含图片占位符如 [图片2]，请原样保留 [图片2]）。",
+        "5. 多选题 (multiple)：answer 必须输出所有正确选项的原文内容，严格使用 # 拼接（例如：选项1#选项2；若选项是图片占位符，如 [图片1]#[图片3]）。",
+        "6. 判断题 (judgement)：answer 只能输出 正确 或 错误。",
+        "7. 填空题 (completion)：answer 按空顺序给出答案文本，多个空之间严格使用 # 拼接（例如：答案1#答案2）。",
+        "8. 未知题型 (unknown)：如果有选项，请输出正确选项的原文（多选则用 # 拼接）；无选项则给出简明最终答案。",
     ]
     if subject_candidates:
         system_parts.append(
-            "8. subject 字段请从以下学科中选择最匹配的一项（若均不匹配可简短填写实际学科名）："
+            "9. subject 字段请从以下学科中选择最匹配的一项（若均不匹配可简短填写实际学科名）："
             + "、".join(subject_candidates)
         )
     if custom_system_prompt.strip():
@@ -127,6 +139,13 @@ def build_prompts(
     ]
     if options:
         user_lines.append(f"选项：\n{options}")
+    if q_type == "completion":
+        blank_count = count_completion_blanks(title)
+        if blank_count >= 1:
+            user_lines.append(
+                f"注意：本题共有 {blank_count} 个空，answer 必须严格包含 {blank_count} 个答案并用 # 分隔（共 {max(0, blank_count - 1)} 个 #）；"
+                "若题干括号后已给出单位（如 Pa、kJ/kg、kg），答案中不要重复写单位；严格遵守题干要求的小数位数/有效数字。"
+            )
     if image_count > 0:
         user_lines.append(
             f"附带图片共 {image_count} 张，已按 [图片1] 到 [图片{image_count}] 的顺序依次提供。"
@@ -276,12 +295,15 @@ def parse_and_normalize_answer(
     if q_type == "completion":
         ans_norm = ans.replace("---", "#").replace("\r\n", "\n")
         if "#" in ans_norm:
-            parts = [p.strip() for p in ans_norm.split("#") if p.strip()]
-            return "#".join(parts), analysis
-        if "\n" in ans_norm:
-            parts = [p.strip() for p in ans_norm.split("\n") if p.strip()]
-            return "#".join(parts), analysis
-        return ans_norm.strip(), analysis
+            raw_parts = [p.strip() for p in ans_norm.split("#") if p.strip()]
+        elif "\n" in ans_norm:
+            raw_parts = [p.strip() for p in ans_norm.split("\n") if p.strip()]
+        else:
+            raw_parts = [ans_norm.strip()]
+        cleaned_parts = [
+            _COMPLETION_SLOT_PREFIX_RE.sub("", p).strip() for p in raw_parts
+        ]
+        return "#".join(p for p in cleaned_parts if p), analysis
 
     # unknown type: if options exist and model answered bare letters, resolve them nicely
     if parsed_options:

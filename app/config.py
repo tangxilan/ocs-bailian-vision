@@ -96,14 +96,16 @@ class AppConfig(BaseModel):
     custom_subjects: list[str] = Field(default_factory=list)
 
     temperature: float = Field(default=0.1, ge=0.0, le=2.0)
-    max_tokens: int = Field(default=1024, ge=64, le=8192)
-    timeout_seconds: float = Field(default=45.0, ge=5.0, le=300.0)
+    max_tokens: int = Field(default=4096, ge=256, le=16384)
+    enable_thinking: bool = Field(default=True)
+    thinking_budget: int = Field(default=2048, ge=256, le=16384)
+    timeout_seconds: float = Field(default=55.0, ge=5.0, le=300.0)
     max_concurrency: int = Field(default=3, ge=1, le=20)
     enable_cache: bool = Field(default=True)
 
     white_bg_for_transparent: bool = Field(default=True)
     min_image_dimension: int = Field(default=28, ge=14, le=512)
-    max_image_dimension: int = Field(default=1536, ge=256, le=4096)
+    max_image_dimension: int = Field(default=2048, ge=256, le=4096)
     auto_download_image_urls: bool = Field(default=True)
 
     custom_system_prompt: str = Field(default="")
@@ -122,7 +124,20 @@ class ConfigManager:
         if self.config_path.exists():
             try:
                 raw = json.loads(self.config_path.read_text(encoding="utf-8"))
+                upgraded = False
+                if isinstance(raw, dict) and "enable_thinking" not in raw:
+                    if raw.get("max_tokens") == 1024:
+                        raw["max_tokens"] = 4096
+                        upgraded = True
+                    if raw.get("max_image_dimension") == 1536:
+                        raw["max_image_dimension"] = 2048
+                        upgraded = True
+                    if raw.get("timeout_seconds") == 45.0:
+                        raw["timeout_seconds"] = 55.0
+                        upgraded = True
                 cfg = AppConfig.model_validate(raw)
+                if upgraded:
+                    self._save(cfg)
                 return cfg
             except Exception:
                 # Fall back to defaults if file is corrupted, keeping backup.

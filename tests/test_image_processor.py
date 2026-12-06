@@ -76,6 +76,13 @@ def test_tiny_image_upscaled_and_oversized_downscaled():
     assert p_huge.width == 1024
     assert p_huge.height == 512
 
+    # Dense engineering table (e.g. 1600x900) must stay lossless PNG for sharp digits
+    table_img = _make_png_bytes((1600, 900), color=(255, 255, 255))
+    p_table = process_image_bytes(table_img, index=3, min_dim=28, max_dim=2048)
+    assert p_table.width == 1600
+    assert p_table.height == 900
+    assert p_table.data_url.startswith("data:image/png;base64,")
+
 
 def test_prepare_question_images_ocs_payload():
     import asyncio

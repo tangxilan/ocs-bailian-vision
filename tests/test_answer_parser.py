@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from app.answer_parser import build_prompts, parse_and_normalize_answer, parse_option_lines
+from app.answer_parser import (
+    build_prompts,
+    count_completion_blanks,
+    parse_and_normalize_answer,
+    parse_option_lines,
+)
 
 
 def test_parse_option_lines():
@@ -46,3 +51,22 @@ def test_completion_and_plain_text_fallback():
     sys_p, usr_p = build_prompts("single", "题干 [图片1]", "A. x\nB. y", image_count=1)
     assert "[图片1]" in sys_p
     assert "附带图片共 1 张" in usr_p
+
+
+def test_completion_blank_counting_and_prefix_stripping():
+    q3 = "已知蒸汽的温度为200℃，2MPa，定压加热到500℃，则初始时蒸汽处于（ ）状态，终了时刻处于（ ）状态，这一过程所加入的热量为（ ）kJ/kg。"
+    assert count_completion_blanks(q3) == 3
+
+    q5 = "分压力为（ ）Pa，含湿量为（ ）g/kg，焓为（ ）kJ/kg，干空气的质量为（ ）kg，湿空气的质量为（ ）kg。"
+    assert count_completion_blanks(q5) == 5
+
+    _, usr_p = build_prompts("completion", q5, "", image_count=0)
+    assert "本题共有 5 个空" in usr_p
+    assert "共 4 个 #" in usr_p
+
+    cleaned, _ = parse_and_normalize_answer(
+        '{"answer": "第1空：未饱和水#第2空：过热蒸汽#第3空：2615.20"}',
+        "completion",
+        "",
+    )
+    assert cleaned == "未饱和水#过热蒸汽#2615.20"

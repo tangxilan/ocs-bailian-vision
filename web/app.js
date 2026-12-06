@@ -1027,11 +1027,14 @@ async function loadConfig() {
     $("cfgWhiteBg").checked = !!cfg.white_bg_for_transparent;
     $("cfgAutoDownload").checked = !!cfg.auto_download_image_urls;
     $("cfgEnableCache").checked = !!cfg.enable_cache;
+    $("cfgEnableThinking").checked = cfg.enable_thinking !== false;
+    $("cfgThinkingBudget").value = cfg.thinking_budget ?? 2048;
+    $("cfgMaxTokens").value = cfg.max_tokens ?? 4096;
     $("cfgMinDim").value = cfg.min_image_dimension ?? 28;
-    $("cfgMaxDim").value = cfg.max_image_dimension ?? 1536;
+    $("cfgMaxDim").value = cfg.max_image_dimension ?? 2048;
     $("cfgTemp").value = cfg.temperature ?? 0.1;
     $("cfgConcurrency").value = cfg.max_concurrency ?? 3;
-    $("cfgTimeout").value = cfg.timeout_seconds ?? 45;
+    $("cfgTimeout").value = cfg.timeout_seconds ?? 55;
     $("cfgPort").value = cfg.port ?? 8765;
     $("cfgApiToken").value = cfg.api_token || "";
     $("cfgCustomPrompt").value = cfg.custom_system_prompt || "";
@@ -1078,11 +1081,14 @@ function collectConfigPatch() {
     white_bg_for_transparent: $("cfgWhiteBg").checked,
     auto_download_image_urls: $("cfgAutoDownload").checked,
     enable_cache: $("cfgEnableCache").checked,
+    enable_thinking: $("cfgEnableThinking").checked,
+    thinking_budget: Number($("cfgThinkingBudget").value) || 2048,
+    max_tokens: Number($("cfgMaxTokens").value) || 4096,
     min_image_dimension: Number($("cfgMinDim").value) || 28,
-    max_image_dimension: Number($("cfgMaxDim").value) || 1536,
+    max_image_dimension: Number($("cfgMaxDim").value) || 2048,
     temperature: Number($("cfgTemp").value),
     max_concurrency: Number($("cfgConcurrency").value) || 3,
-    timeout_seconds: Number($("cfgTimeout").value) || 45,
+    timeout_seconds: Number($("cfgTimeout").value) || 55,
     port: Number($("cfgPort").value) || 8765,
     api_token: $("cfgApiToken").value.trim(),
     custom_system_prompt: $("cfgCustomPrompt").value,

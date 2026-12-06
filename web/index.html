@@ -417,6 +417,24 @@
               </div>
             </div>
 
+            <div class="checkbox-row">
+              <label class="checkbox-label">
+                <input type="checkbox" id="cfgEnableThinking" />
+                <span>开启深度思考（理科计算/读表更准，已配思考预算防止推理溢出进答案）</span>
+              </label>
+            </div>
+
+            <div class="two-col">
+              <div class="form-group">
+                <label>思考预算 (thinking_budget)</label>
+                <input type="number" id="cfgThinkingBudget" class="input" min="256" max="16384" />
+              </div>
+              <div class="form-group">
+                <label>最大输出 (max_tokens)</label>
+                <input type="number" id="cfgMaxTokens" class="input" min="256" max="16384" />
+              </div>
+            </div>
+
             <div class="two-col">
               <div class="form-group">
                 <label>Temperature</label>

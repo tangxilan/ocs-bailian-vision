@@ -277,3 +277,79 @@ def test_ocs_connectivity_probe_head_and_get(tmp_path: Path):
     # Probes must not call Bailian or pollute query logs
     assert len(fake.calls) == 0
     assert len(client.get("/api/logs").json()["items"]) == 0
+
+
+def test_never_leak_reasoning_content_and_retry_without_thinking(tmp_path: Path):
+    import json
+
+    class ThinkingLeakSimulateClient(BailianClient):
+        def __init__(self) -> None:
+            super().__init__(max_concurrency=2)
+            self.payloads: list[dict[str, Any]] = []
+
+        async def _post_chat_completions(self, config, payload):
+            self.payloads.append(payload)
+            # First call simulates thinking exhausting max_tokens: content="" and reasoning_content="We need to determine..."
+            if len(self.payloads) == 1:
+                return {
+                    "model": payload["model"],
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "",
+                                "reasoning_content": "We need to determine states: at 2 MPa, saturation temp is 212.417C...",
+                            },
+                            "finish_reason": "length",
+                        }
+                    ],
+                }
+            # Second call (automatic retry with enable_thinking=False) returns clean JSON
+            return {
+                "model": payload["model"],
+                "choices": [
+                    {
+                        "message": {
+                            "content": '{"answer": "未饱和水#过热蒸汽#2615.20", "analysis": "查表计算Q=h2-h1", "subject": "工程热力学"}'
+                        }
+                    }
+                ],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 30},
+            }
+
+    # Verify legacy config.json auto-upgrade for existing users
+    legacy_cfg = tmp_path / "config.json"
+    legacy_cfg.write_text(
+        json.dumps({"max_tokens": 1024, "max_image_dimension": 1536, "timeout_seconds": 45.0}),
+        encoding="utf-8",
+    )
+
+    fake = ThinkingLeakSimulateClient()
+    app = create_app(
+        config_path=legacy_cfg,
+        db_path=tmp_path / "bank.db",
+        bailian_client=fake,
+    )
+    client = TestClient(app)
+
+    cfg = client.get("/api/config").json()
+    assert cfg["max_tokens"] == 4096
+    assert cfg["max_image_dimension"] == 2048
+    assert cfg["enable_thinking"] is True
+    assert cfg["thinking_budget"] == 2048
+
+    res = client.post(
+        "/api/query",
+        json={
+            "type": "completion",
+            "title": "已知蒸汽200℃，2MPa，定压加热到500℃，初始（ ）状态，终了（ ）状态，热量（ ）kJ/kg。",
+        },
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["code"] == 1
+    assert "We need to" not in data["answer"]
+    assert data["answer"] == "未饱和水#过热蒸汽#2615.20"
+    assert len(fake.payloads) == 2
+    assert fake.payloads[0]["enable_thinking"] is True
+    assert fake.payloads[0]["thinking_budget"] == 2048
+    assert fake.payloads[1]["enable_thinking"] is False
