@@ -334,6 +334,54 @@ class BailianClient:
             completion_tokens=int(usage.get("completion_tokens") or 0),
         )
 
+
+    async def classify_course(
+        self,
+        config: AppConfig,
+        title: str,
+        options: str = "",
+        answer: str = "",
+        analysis: str = "",
+    ) -> str:
+        """Classify an existing question into a concrete course without rewriting its answer."""
+        model = (config.text_model or "").strip() or "qwen3.8-flash"
+        courses = get_all_candidate_subjects(config.custom_subjects)
+        system = (
+            "你是大学课程题库分类助手。只判断题目属于哪一门具体课程，不解题、不修改答案。"
+            "优先从给定课程清单中选一个；只有确实无法匹配时才给出合理的具体课程名；"
+            "不得输出数学、计算机、工科等宽泛学科门类。信息不足时必须输出“待确认”。"
+            '只输出 JSON：{"subject":"课程名称"}。'
+        )
+        user = (
+            "课程清单：" + ("、".join(courses) if courses else "（暂无，请判断具体课程）")
+            + "\\n题目：" + title[:5000]
+            + "\\n选项：" + options[:3000]
+            + "\\n已有答案：" + answer[:2000]
+            + "\\n已有解析：" + analysis[:2000]
+        )
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "temperature": 0.0,
+            "max_tokens": 256,
+            "enable_thinking": False,
+        }
+        data = await self._call_with_thinking_compat(config, payload)
+        raw = _extract_message_text(data)
+        subject = extract_subject_from_raw(raw)
+        if not subject:
+            try:
+                parsed = json.loads(raw)
+                subject = str(parsed.get("subject") or "") if isinstance(parsed, dict) else ""
+            except (ValueError, TypeError):
+                subject = ""
+        return resolve_question_subject(
+            subject, title, options, config.custom_subjects
+        )
+
     async def test_connection(
         self, config: AppConfig, test_vision: bool = True
     ) -> dict[str, Any]:
