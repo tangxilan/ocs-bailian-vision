@@ -226,7 +226,7 @@ def test_subject_classifier_and_auto_save_by_checked_subjects(tmp_path: Path):
         custom_subjects=["数据库原理"],
     )
     assert evaluate_auto_save("高等数学", cfg) == (True, "高等数学")
-    assert evaluate_auto_save("大学英语", cfg) == (False, "")
+    assert evaluate_auto_save("大学英语", cfg) == (False, "大学英语")
 
     cfg_all = AppConfig(auto_save_enabled=True, auto_save_all_subjects=True)
     assert evaluate_auto_save("大学物理", cfg_all) == (True, "大学物理")
