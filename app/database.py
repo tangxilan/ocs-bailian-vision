@@ -449,10 +449,11 @@ class QuestionBankDB:
         content_changed = any(
             x is not None for x in (q_type, title, options, answer, analysis)
         )
+        subject_changed = subject is not None and subject.strip() != (existing.get("subject") or "")
         if source is not None:
             new_source = source
         else:
-            new_source = "manual" if content_changed else existing.get("source", "bailian")
+            new_source = "manual" if (content_changed or subject_changed) else existing.get("source", "bailian")
         now = _now_iso()
 
         with self._lock, self._connect() as conn:
