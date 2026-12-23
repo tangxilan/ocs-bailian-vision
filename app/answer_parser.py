@@ -110,6 +110,7 @@ def build_prompts(
     image_count: int,
     custom_system_prompt: str = "",
     subject_candidates: list[str] | None = None,
+    course_name: str = "",
 ) -> tuple[str, str]:
     """Build system and user prompts tailored for OCS 5.0 automatic resolvers."""
     system_parts = [
@@ -126,14 +127,18 @@ def build_prompts(
     ]
     if subject_candidates:
         system_parts.append(
-            "9. subject 字段请从以下学科中选择最匹配的一项（若均不匹配可简短填写实际学科名）："
+            "9. subject 字段必须填写具体课程名称，不要填写宽泛学科门类；优先从用户维护的课程列表中选择，无法匹配时填写实际课程名："
             + "、".join(subject_candidates)
         )
     if custom_system_prompt.strip():
         system_parts.append("用户补充要求：\n" + custom_system_prompt.strip())
 
+    if course_name.strip():
+        system_parts.append("10. OCS 当前页面提供的课程名称/上下文为：" + course_name.strip() + "。若明确是课程名，subject 必须优先使用该名称。")
+
     type_cn = _TYPE_LABEL.get(q_type, "未知题型")
     user_lines = [
+        f"当前课程上下文：{course_name.strip() or '未提供，请识别具体课程；不确定时填写待确认'}",
         f"题型：{type_cn} ({q_type})",
         f"题目：{title}",
     ]

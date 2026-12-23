@@ -77,6 +77,9 @@ def build_ocs_wrapper_config(config: AppConfig) -> list[dict[str, Any]]:
                 "title": "${title}",
                 "options": "${options}",
                 "type": "${type}",
+                "course_name": {
+                    "handler": "return (env) => { const e = env || {}; const c = e.courseName || e.course_name || e.course?.name || e.course?.title || e.courseTitle || e.course_title || e.pageTitle || e.page_title || ''; return String(c || '').trim(); }"
+                },
                 "suggestion_title": "${suggestion_title}",
                 "suggestion_options": "${suggestion_options}",
                 "images": {

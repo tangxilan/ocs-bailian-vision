@@ -449,10 +449,11 @@ class QuestionBankDB:
         content_changed = any(
             x is not None for x in (q_type, title, options, answer, analysis)
         )
+        subject_changed = subject is not None and subject.strip() != (existing.get("subject") or "")
         if source is not None:
             new_source = source
         else:
-            new_source = "manual" if content_changed else existing.get("source", "bailian")
+            new_source = "manual" if (content_changed or subject_changed) else existing.get("source", "bailian")
         now = _now_iso()
 
         with self._lock, self._connect() as conn:
@@ -541,6 +542,19 @@ class QuestionBankDB:
                 params,
             ).fetchall()
             return [self._row_to_question(r) for r in rows]
+
+    def list_question_subjects(self) -> list[str]:
+        """Return distinct, non-empty subjects currently represented in the question bank."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT TRIM(subject) AS subject
+                FROM questions
+                WHERE subject IS NOT NULL AND TRIM(subject) != ''
+                ORDER BY subject COLLATE NOCASE ASC
+                """
+            ).fetchall()
+            return [str(row["subject"]) for row in rows]
 
     def export_questions(self) -> list[dict[str, Any]]:
         return self.get_questions_for_export()

@@ -511,6 +511,7 @@ function openQuestionModal(item = null) {
   $("qEditOptions").value = item ? item.options : "";
   $("qEditAnswer").value = item ? item.answer : "";
   $("qEditAnalysis").value = item ? item.analysis : "";
+  $("qEditSubject").value = item ? (item.subject || "待确认") : "";
   $("qEditGroup").value = item ? (item.review_group || "默认复习本") : "默认复习本";
   $("qEditSaved").checked = item ? !!item.is_saved : state.activeTab === "review";
   $("qEditNote").value = item ? (item.review_note || "") : "";
@@ -528,6 +529,7 @@ $("qModalSave").addEventListener("click", async () => {
     options: $("qEditOptions").value.trim(),
     answer: $("qEditAnswer").value.trim(),
     analysis: $("qEditAnalysis").value.trim(),
+    subject: $("qEditSubject").value.trim() || "待确认",
     review_group: $("qEditGroup").value.trim() || "默认复习本",
     is_saved: $("qEditSaved").checked,
     review_note: $("qEditNote").value.trim(),
@@ -557,6 +559,58 @@ $("qModalSave").addEventListener("click", async () => {
     toast("保存成功", "ok");
   } catch (err) {
     toast(err.message, "err");
+  }
+});
+
+async function loadBankExportSubjects() {
+  const select = $("bankExportSubject");
+  if (!select) return;
+  try {
+    const res = await apiFetch("/api/questions/subjects");
+    const current = select.value;
+    select.innerHTML = '<option value="">全部课程</option>';
+    (res.subjects || []).forEach((subject) => {
+      const option = document.createElement("option");
+      option.value = subject;
+      option.textContent = subject;
+      select.appendChild(option);
+    });
+    select.value = current;
+    $("bankExportHint").textContent = `共 ${(res.subjects || []).length} 门有题目的课程`;
+  } catch (err) {
+    $("bankExportHint").textContent = `课程列表加载失败：${err.message}`;
+  }
+}
+
+$("exportSubjectBankBtn")?.addEventListener("click", async () => {
+  const subject = $("bankExportSubject").value;
+  const format = $("bankExportFormat").value;
+  const btn = $("exportSubjectBankBtn");
+  btn.disabled = true;
+  try {
+    const params = new URLSearchParams({ subject, format });
+    const response = await fetch(`/api/questions/export/by-subject?${params.toString()}`);
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}));
+      throw new Error(err.detail || err.error || `HTTP ${response.status}`);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `ocs_question_bank_${subject || "全部课程"}_${new Date().toISOString().slice(0, 10)}.${format}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    const disposition = response.headers.get("Content-Disposition") || "";
+    const countMatch = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+    $("bankExportHint").textContent = "导出已开始";
+    toast(`已开始导出「${subject || "全部课程"}」题库（${format.toUpperCase()}）`, "ok");
+  } catch (err) {
+    toast(`导出失败：${err.message}`, "err");
+  } finally {
+    btn.disabled = false;
   }
 });
 
@@ -1431,18 +1485,18 @@ function updateMonitorAutoSaveBadge() {
   const s = state.subjectCfg;
   if (!s.auto_save_enabled) {
     badge.className = "badge";
-    badge.textContent = "按学科自动收藏：未开启";
+    badge.textContent = "按课程自动收藏：未开启";
     return;
   }
   badge.className = "badge badge-success";
   if (s.auto_save_all_subjects) {
-    badge.textContent = "自动收藏：全部学科（自动分组）";
+    badge.textContent = "自动收藏：全部课程（自动分组）";
     return;
   }
   const picks = s.auto_save_subjects || [];
   badge.textContent = picks.length
-    ? `自动收藏：${picks.slice(0, 3).join("、")}${picks.length > 3 ? ` 等${picks.length}科` : ""}`
-    : "自动收藏：已开启（未勾选科目）";
+    ? `自动收藏：${picks.slice(0, 3).join("、")}${picks.length > 3 ? ` 等${picks.length}门` : ""}`
+    : "自动收藏：已开启（未勾选课程）";
 }
 
 function renderSubjectGrid() {
@@ -1464,7 +1518,7 @@ function renderSubjectGrid() {
     pill.innerHTML = `
       <input type="checkbox" ${isChecked ? "checked" : ""} />
       <span>${escapeHtml(subj)}</span>
-      ${customSet.has(subj) ? `<button type="button" class="subject-pill-del" title="删除自定义科目">&times;</button>` : ""}
+      ${customSet.has(subj) ? `<button type="button" class="subject-pill-del" title="删除课程">&times;</button>` : ""}
     `;
     const cb = pill.querySelector("input");
     cb.addEventListener("change", async () => {
@@ -1516,7 +1570,7 @@ async function saveSubjectConfig(showToast = true) {
     state.subjectCfg = res;
     renderSubjectGrid();
     updateMonitorAutoSaveBadge();
-    if (showToast) toast("学科自动收藏设置已保存", "ok");
+    if (showToast) toast("课程自动归档设置已保存", "ok");
   } catch (err) {
     toast(`保存失败：${err.message}`, "err");
   }
@@ -1546,14 +1600,41 @@ $("addCustomSubjectBtn")?.addEventListener("click", async () => {
   input.value = "";
   await saveSubjectConfig();
 });
+
+$("reclassifyExistingBtn")?.addEventListener("click", async () => {
+  const btn = $("reclassifyExistingBtn");
+  if (!confirm("将使用百炼 AI 重新识别“待确认”和旧版宽泛学科分类的题目。已有明确课程名称的题目及人工纠正结果不会被覆盖。继续吗？")) return;
+  btn.disabled = true;
+  const oldText = btn.textContent;
+  btn.textContent = "AI 识别中…";
+  try {
+    const r = await apiFetch("/api/questions/reclassify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ max_items: 500 }),
+    });
+    toast(`扫描 ${r.scanned} 题，更新 ${r.updated} 题，确认课程 ${r.classified} 题，待确认 ${r.unconfirmed} 题，失败 ${r.failed} 题`, r.failed ? "err" : "ok");
+    loadBankExportSubjects();
+    loadBank();
+    loadReview();
+    loadLogsAndStats();
+  } catch (err) {
+    toast(`批量重新识别失败：${err.message}`, "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = oldText;
+  }
+});
+
 $("autoSaveExistingBtn")?.addEventListener("click", async () => {
   const r = await apiFetch("/api/review/auto-save-existing", { method: "POST" });
   if (r.stats) renderStats(r.stats);
   loadReview();
-  toast(`已按当前勾选学科整理归档 ${r.saved ?? 0} 道已有题目`, "ok");
+  toast(`已按当前勾选课程整理归档 ${r.saved ?? 0} 道已有题目`, "ok");
 });
 
 /* ---------- Init ---------- */
+loadBankExportSubjects();
 refreshHealth();
 loadLogsAndStats();
 loadSubjectConfig();

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import json
 import time
 from contextlib import asynccontextmanager
@@ -37,6 +39,8 @@ from .subject_classifier import (
     BUILTIN_SUBJECTS,
     evaluate_auto_save,
     resolve_question_subject,
+    LEGACY_DISCIPLINE_BUCKETS,
+    UNCONFIRMED_COURSE,
 )
 
 
@@ -81,6 +85,7 @@ class QuestionCreatePayload(BaseModel):
     review_group: str = Field(default="默认复习本")
     review_note: str = Field(default="")
     mastered: bool = Field(default=False)
+    subject: str = Field(default="")
 
 
 class QuestionUpdatePayload(BaseModel):
@@ -93,6 +98,7 @@ class QuestionUpdatePayload(BaseModel):
     review_group: str | None = None
     review_note: str | None = None
     mastered: bool | None = None
+    subject: str | None = None
 
 
 class BatchSavePayload(BaseModel):
@@ -103,6 +109,10 @@ class BatchSavePayload(BaseModel):
 
 class BatchDeletePayload(BaseModel):
     ids: list[int] = Field(default_factory=list)
+
+
+class ReclassifyQuestionsPayload(BaseModel):
+    max_items: int = Field(default=500, ge=1, le=2000)
 
 
 class ReviewPatchPayload(BaseModel):
@@ -272,6 +282,9 @@ def create_app(
         raw_options = normalize_options_text(body.get("options"))
         sug_title = clean_sentinel(body.get("suggestion_title"))
         sug_options = normalize_options_text(body.get("suggestion_options"))
+        course_name = str(
+            body.get("course_name") or body.get("courseName") or body.get("course_title") or ""
+        ).strip()
         raw_images = body.get("images")
         skip_cache = bool(body.get("skip_cache", False))
 
@@ -303,21 +316,20 @@ def create_app(
             cached = db.find_cached(cache_key)
             if cached:
                 latency_ms = int((time.perf_counter() - t0) * 1000)
-                subject = cached.get("subject") or resolve_question_subject(
-                    "", eff_title, eff_options, cfg.custom_subjects
+                subject = resolve_question_subject(
+                    cached.get("subject", ""), eff_title, eff_options,
+                    cfg.custom_subjects, course_name,
                 )
                 should_auto_save, target_group = evaluate_auto_save(subject, cfg)
                 auto_saved = False
-                if should_auto_save and not cached.get("is_saved"):
+                if subject != (cached.get("subject") or "") or (should_auto_save and not cached.get("is_saved")):
                     db.update_question(
                         cached["id"],
-                        is_saved=True,
-                        review_group=target_group,
+                        is_saved=True if should_auto_save else None,
+                        review_group=target_group if should_auto_save else None,
                         subject=subject,
                     )
-                    auto_saved = True
-                elif subject and not cached.get("subject"):
-                    db.update_question(cached["id"], subject=subject)
+                    auto_saved = should_auto_save and not bool(cached.get("is_saved"))
 
                 log_entry = db.add_log(
                     q_type=q_type,
@@ -355,6 +367,7 @@ def create_app(
                 title=eff_title,
                 options=eff_options,
                 images=processed_images,
+                course_name=course_name,
             )
             if not res.answer:
                 raise RuntimeError("模型未返回有效答案")
@@ -529,6 +542,58 @@ def create_app(
         items = db.export_questions()
         return {"count": len(items), "items": items}
 
+    @app.get("/api/questions/subjects")
+    async def list_question_subjects():
+        return {"subjects": db.list_question_subjects()}
+
+    @app.get("/api/questions/export/by-subject")
+    async def export_questions_by_subject(
+        subject: str = Query(default=""),
+        format: str = Query(default="json"),
+    ):
+        """Export every question for one subject, or all subjects when subject is empty."""
+        normalized_format = (format or "json").strip().lower()
+        if normalized_format not in {"json", "csv"}:
+            raise HTTPException(status_code=400, detail="导出格式仅支持 JSON 或 CSV")
+
+        items = db.get_questions_for_export()
+        if subject.strip():
+            items = [item for item in items if (item.get("subject") or "").strip() == subject.strip()]
+        safe_subject = "".join(
+            char if char.isalnum() or char in "-_" else "_" for char in subject.strip()
+        ) or "全部学科"
+        filename_base = f"ocs_question_bank_{safe_subject}"
+
+        if normalized_format == "csv":
+            fields = [
+                "id", "subject", "q_type", "title", "raw_title", "options",
+                "answer", "analysis", "image_hashes", "image_thumbnails",
+                "has_images", "image_count", "model", "source", "hit_count",
+                "is_saved", "review_group", "review_note", "mastered",
+                "created_at", "updated_at",
+            ]
+            buffer = io.StringIO(newline="")
+            writer = csv.DictWriter(buffer, fieldnames=fields, extrasaction="ignore")
+            writer.writeheader()
+            for item in items:
+                row = dict(item)
+                for key in ("image_hashes", "image_thumbnails"):
+                    row[key] = json.dumps(row.get(key) or [], ensure_ascii=False)
+                writer.writerow(row)
+            content = ("\ufeff" + buffer.getvalue()).encode("utf-8")
+            media_type = "text/csv; charset=utf-8"
+            filename = f"{filename_base}.csv"
+        else:
+            content = json.dumps(items, ensure_ascii=False, indent=2).encode("utf-8")
+            media_type = "application/json; charset=utf-8"
+            filename = f"{filename_base}.json"
+
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+        )
+
     @app.post("/api/questions/import")
     async def import_questions(payload: Any = Body(...)):
         if isinstance(payload, dict):
@@ -539,6 +604,60 @@ def create_app(
             raise HTTPException(status_code=400, detail="导入格式错误，需提供 JSON 数组或 {items: [...]}")
         count = db.import_questions(items)
         return {"ok": True, "imported": count}
+
+
+    @app.post("/api/questions/reclassify")
+    async def reclassify_existing_questions(payload: ReclassifyQuestionsPayload):
+        """Reclassify only missing, unconfirmed, or legacy broad-bucket subjects."""
+        cfg = cfg_mgr.get()
+        if not cfg.bailian_api_key:
+            raise HTTPException(status_code=400, detail="请先配置百炼 API Key")
+
+        items = db.get_questions_for_export()
+        candidates = [
+            item for item in items
+            if ((str(item.get("subject") or "").strip() in ("", UNCONFIRMED_COURSE)
+                 or str(item.get("subject") or "").strip() in LEGACY_DISCIPLINE_BUCKETS)
+                and (item.get("source") != "manual" or not str(item.get("subject") or "").strip()))
+        ]
+        targets = candidates[:payload.max_items]
+
+        updated_count = 0
+        confirmed_count = 0
+        uncertain_count = 0
+        errors: list[dict[str, Any]] = []
+        for item in targets:
+            try:
+                course = await client.classify_course(
+                    cfg,
+                    title=str(item.get("title") or ""),
+                    options=str(item.get("options") or ""),
+                    answer=str(item.get("answer") or ""),
+                    analysis=str(item.get("analysis") or ""),
+                )
+                course = course or UNCONFIRMED_COURSE
+                if course != (item.get("subject") or ""):
+                    db.update_question(item["id"], subject=course, source="classifier")
+                    updated_count += 1
+                if course == UNCONFIRMED_COURSE:
+                    uncertain_count += 1
+                else:
+                    confirmed_count += 1
+            except Exception as exc:
+                errors.append({"id": item.get("id"), "error": str(exc)[:240]})
+            await asyncio.sleep(0)
+
+        await bus.publish("query_log", {"stats": db.get_stats()})
+        return {
+            "ok": True,
+            "scanned": len(targets),
+            "updated": updated_count,
+            "classified": confirmed_count,
+            "unconfirmed": uncertain_count,
+            "failed": len(errors),
+            "errors": errors[:20],
+            "remaining_candidates": max(0, len(candidates) - len(targets)),
+        }
 
     @app.post("/api/questions/batch-save")
     async def batch_save_questions(payload: BatchSavePayload):
@@ -567,6 +686,7 @@ def create_app(
             review_group=payload.review_group,
             review_note=payload.review_note.strip(),
             mastered=payload.mastered,
+            subject=payload.subject,
         )
         return {"ok": True, "item": q}
 
@@ -585,6 +705,7 @@ def create_app(
             review_group=payload.review_group,
             review_note=payload.review_note,
             mastered=payload.mastered,
+            subject=payload.subject,
         )
         if not updated:
             raise HTTPException(status_code=404, detail="题目不存在")
