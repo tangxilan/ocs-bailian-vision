@@ -257,6 +257,7 @@ class BailianClient:
         title: str,
         options: str,
         images: list[ProcessedImage],
+        course_name: str = "",
     ) -> BailianResponse:
         """Solve a single question using Bailian vision or text model."""
         use_vision = bool(images) or config.use_vision_for_all
@@ -271,6 +272,7 @@ class BailianClient:
             image_count=len(images),
             custom_system_prompt=config.custom_system_prompt,
             subject_candidates=get_all_candidate_subjects(config.custom_subjects),
+            course_name=course_name,
         )
 
         if images:
@@ -319,7 +321,7 @@ class BailianClient:
         answer, analysis = parse_and_normalize_answer(raw_text, q_type, options)
         ai_subject = extract_subject_from_raw(raw_text)
         subject = resolve_question_subject(
-            ai_subject, title, options, config.custom_subjects
+            ai_subject, title, options, config.custom_subjects, course_name
         )
         usage = data.get("usage") or {}
         return BailianResponse(
