@@ -10,6 +10,13 @@ if TYPE_CHECKING:
 
 # Courses are user-managed. Broad discipline buckets merged unrelated courses.
 BUILTIN_SUBJECTS: list[str] = []
+LEGACY_DISCIPLINE_BUCKETS = {
+    "高等数学", "线性代数", "概率论与数理统计", "大学物理", "大学英语",
+    "计算机基础与编程", "数据结构与算法", "操作系统与计网",
+    "马克思主义基本原理", "毛概与习概", "中国近现代史纲要",
+    "思想道德与法治", "形势与政策", "化学与材料", "生物与医学",
+    "经济与管理", "电路与电子技术", "工程力学与机械",
+}
 UNCONFIRMED_COURSE = "待确认"
 
 
@@ -31,7 +38,7 @@ def get_all_candidate_subjects(custom_subjects: list[str] | None = None) -> list
 def normalize_subject(raw_subject: str, candidates: list[str]) -> str:
     """Match an AI guess to a configured course without fuzzy discipline guessing."""
     name = clean_course_name(raw_subject)
-    if not name:
+    if not name or name in LEGACY_DISCIPLINE_BUCKETS:
         return ""
     for course in candidates:
         if clean_course_name(course).casefold() == name.casefold():
