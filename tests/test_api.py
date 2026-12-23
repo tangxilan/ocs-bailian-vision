@@ -364,7 +364,7 @@ def test_single_question_rethink_uses_full_res_image_and_updates_cache(tmp_path)
         def __init__(self) -> None:
             self.calls: list[dict] = []
 
-        async def solve(self, config, q_type, title, options, images):
+        async def solve(self, config, q_type, title, options, images, course_name=""):
             self.calls.append(
                 {
                     "vision_model": config.vision_model,
