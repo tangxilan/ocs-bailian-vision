@@ -39,6 +39,8 @@ from .subject_classifier import (
     BUILTIN_SUBJECTS,
     evaluate_auto_save,
     resolve_question_subject,
+    LEGACY_DISCIPLINE_BUCKETS,
+    UNCONFIRMED_COURSE,
 )
 
 
@@ -107,6 +109,10 @@ class BatchSavePayload(BaseModel):
 
 class BatchDeletePayload(BaseModel):
     ids: list[int] = Field(default_factory=list)
+
+
+class ReclassifyQuestionsPayload(BaseModel):
+    max_items: int = Field(default=500, ge=1, le=2000)
 
 
 class ReviewPatchPayload(BaseModel):
@@ -598,6 +604,59 @@ def create_app(
             raise HTTPException(status_code=400, detail="导入格式错误，需提供 JSON 数组或 {items: [...]}")
         count = db.import_questions(items)
         return {"ok": True, "imported": count}
+
+
+    @app.post("/api/questions/reclassify")
+    async def reclassify_existing_questions(payload: ReclassifyQuestionsPayload):
+        """Reclassify only missing, unconfirmed, or legacy broad-bucket subjects."""
+        cfg = cfg_mgr.get()
+        if not cfg.bailian_api_key:
+            raise HTTPException(status_code=400, detail="请先配置百炼 API Key")
+
+        items = db.get_questions_for_export()
+        targets = [
+            item for item in items
+            if (str(item.get("subject") or "").strip() in ("", UNCONFIRMED_COURSE)
+                or str(item.get("subject") or "").strip() in LEGACY_DISCIPLINE_BUCKETS)
+        ][:payload.max_items]
+
+        updated_count = 0
+        confirmed_count = 0
+        uncertain_count = 0
+        errors: list[dict[str, Any]] = []
+        for item in targets:
+            try:
+                course = await client.classify_course(
+                    cfg,
+                    title=str(item.get("title") or ""),
+                    options=str(item.get("options") or ""),
+                    answer=str(item.get("answer") or ""),
+                    analysis=str(item.get("analysis") or ""),
+                )
+                course = course or UNCONFIRMED_COURSE
+                if course != (item.get("subject") or ""):
+                    db.update_question(item["id"], subject=course)
+                    updated_count += 1
+                if course == UNCONFIRMED_COURSE:
+                    uncertain_count += 1
+                else:
+                    confirmed_count += 1
+            except Exception as exc:
+                errors.append({"id": item.get("id"), "error": str(exc)[:240]})
+            if len(updated_count.__str__()) >= 0:
+                await asyncio.sleep(0)
+
+        await bus.publish("query_log", {"stats": db.get_stats()})
+        return {
+            "ok": True,
+            "scanned": len(targets),
+            "updated": updated_count,
+            "classified": confirmed_count,
+            "unconfirmed": uncertain_count,
+            "failed": len(errors),
+            "errors": errors[:20],
+            "remaining_candidates": max(0, len(items) - len(targets)),
+        }
 
     @app.post("/api/questions/batch-save")
     async def batch_save_questions(payload: BatchSavePayload):
