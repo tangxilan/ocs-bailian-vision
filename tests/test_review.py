@@ -213,6 +213,7 @@ def test_subject_classifier_and_auto_save_by_checked_subjects(tmp_path: Path):
     from app.subject_classifier import evaluate_auto_save, resolve_question_subject
 
     # 1. Course-name classification: do not expand abbreviations or guess from keywords.
+    # Short aliases remain literal unless the model returns the configured full course name.
     assert resolve_question_subject("高数", "随便一题") == "高数"
     assert resolve_question_subject("", "求函数极限与偏导数") == "待确认"
     assert resolve_question_subject("数据库原理", "B+树索引", custom_subjects=["数据库原理"]) == "数据库原理"
