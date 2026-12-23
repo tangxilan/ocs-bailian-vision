@@ -614,11 +614,13 @@ def create_app(
             raise HTTPException(status_code=400, detail="请先配置百炼 API Key")
 
         items = db.get_questions_for_export()
-        targets = [
+        candidates = [
             item for item in items
-            if (str(item.get("subject") or "").strip() in ("", UNCONFIRMED_COURSE)
-                or str(item.get("subject") or "").strip() in LEGACY_DISCIPLINE_BUCKETS)
-        ][:payload.max_items]
+            if ((str(item.get("subject") or "").strip() in ("", UNCONFIRMED_COURSE)
+                 or str(item.get("subject") or "").strip() in LEGACY_DISCIPLINE_BUCKETS)
+                and (item.get("source") != "manual" or not str(item.get("subject") or "").strip()))
+        ]
+        targets = candidates[:payload.max_items]
 
         updated_count = 0
         confirmed_count = 0
@@ -635,7 +637,7 @@ def create_app(
                 )
                 course = course or UNCONFIRMED_COURSE
                 if course != (item.get("subject") or ""):
-                    db.update_question(item["id"], subject=course)
+                    db.update_question(item["id"], subject=course, source="classifier")
                     updated_count += 1
                 if course == UNCONFIRMED_COURSE:
                     uncertain_count += 1
@@ -643,8 +645,7 @@ def create_app(
                     confirmed_count += 1
             except Exception as exc:
                 errors.append({"id": item.get("id"), "error": str(exc)[:240]})
-            if len(updated_count.__str__()) >= 0:
-                await asyncio.sleep(0)
+            await asyncio.sleep(0)
 
         await bus.publish("query_log", {"stats": db.get_stats()})
         return {
@@ -655,7 +656,7 @@ def create_app(
             "unconfirmed": uncertain_count,
             "failed": len(errors),
             "errors": errors[:20],
-            "remaining_candidates": max(0, len(items) - len(targets)),
+            "remaining_candidates": max(0, len(candidates) - len(targets)),
         }
 
     @app.post("/api/questions/batch-save")
