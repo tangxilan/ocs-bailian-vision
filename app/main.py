@@ -274,6 +274,9 @@ def create_app(
         raw_options = normalize_options_text(body.get("options"))
         sug_title = clean_sentinel(body.get("suggestion_title"))
         sug_options = normalize_options_text(body.get("suggestion_options"))
+        course_name = str(
+            body.get("course_name") or body.get("courseName") or body.get("course_title") or ""
+        ).strip()
         raw_images = body.get("images")
         skip_cache = bool(body.get("skip_cache", False))
 
@@ -305,12 +308,13 @@ def create_app(
             cached = db.find_cached(cache_key)
             if cached:
                 latency_ms = int((time.perf_counter() - t0) * 1000)
-                subject = cached.get("subject") or resolve_question_subject(
-                    "", eff_title, eff_options, cfg.custom_subjects
+                subject = resolve_question_subject(
+                    cached.get("subject", ""), eff_title, eff_options,
+                    cfg.custom_subjects, course_name,
                 )
                 should_auto_save, target_group = evaluate_auto_save(subject, cfg)
                 auto_saved = False
-                if should_auto_save and not cached.get("is_saved"):
+                if subject != (cached.get("subject") or "") or (should_auto_save and not cached.get("is_saved")):
                     db.update_question(
                         cached["id"],
                         is_saved=True,
@@ -318,8 +322,6 @@ def create_app(
                         subject=subject,
                     )
                     auto_saved = True
-                elif subject and not cached.get("subject"):
-                    db.update_question(cached["id"], subject=subject)
 
                 log_entry = db.add_log(
                     q_type=q_type,
@@ -357,6 +359,7 @@ def create_app(
                 title=eff_title,
                 options=eff_options,
                 images=processed_images,
+                course_name=course_name,
             )
             if not res.answer:
                 raise RuntimeError("模型未返回有效答案")
