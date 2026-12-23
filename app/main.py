@@ -83,6 +83,7 @@ class QuestionCreatePayload(BaseModel):
     review_group: str = Field(default="默认复习本")
     review_note: str = Field(default="")
     mastered: bool = Field(default=False)
+    subject: str = Field(default="")
 
 
 class QuestionUpdatePayload(BaseModel):
@@ -95,6 +96,7 @@ class QuestionUpdatePayload(BaseModel):
     review_group: str | None = None
     review_note: str | None = None
     mastered: bool | None = None
+    subject: str | None = None
 
 
 class BatchSavePayload(BaseModel):
@@ -624,6 +626,7 @@ def create_app(
             review_group=payload.review_group,
             review_note=payload.review_note.strip(),
             mastered=payload.mastered,
+            subject=payload.subject,
         )
         return {"ok": True, "item": q}
 
@@ -642,6 +645,7 @@ def create_app(
             review_group=payload.review_group,
             review_note=payload.review_note,
             mastered=payload.mastered,
+            subject=payload.subject,
         )
         if not updated:
             raise HTTPException(status_code=404, detail="题目不存在")
