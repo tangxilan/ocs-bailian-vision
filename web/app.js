@@ -511,6 +511,7 @@ function openQuestionModal(item = null) {
   $("qEditOptions").value = item ? item.options : "";
   $("qEditAnswer").value = item ? item.answer : "";
   $("qEditAnalysis").value = item ? item.analysis : "";
+  $("qEditSubject").value = item ? (item.subject || "待确认") : "";
   $("qEditGroup").value = item ? (item.review_group || "默认复习本") : "默认复习本";
   $("qEditSaved").checked = item ? !!item.is_saved : state.activeTab === "review";
   $("qEditNote").value = item ? (item.review_note || "") : "";
@@ -528,6 +529,7 @@ $("qModalSave").addEventListener("click", async () => {
     options: $("qEditOptions").value.trim(),
     answer: $("qEditAnswer").value.trim(),
     analysis: $("qEditAnalysis").value.trim(),
+    subject: $("qEditSubject").value.trim() || "待确认",
     review_group: $("qEditGroup").value.trim() || "默认复习本",
     is_saved: $("qEditSaved").checked,
     review_note: $("qEditNote").value.trim(),
