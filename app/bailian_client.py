@@ -21,7 +21,11 @@ from .answer_parser import (
 )
 from .config import AppConfig
 from .image_processor import ProcessedImage
-from .subject_classifier import get_all_candidate_subjects, resolve_question_subject
+from .subject_classifier import (
+    LEGACY_DISCIPLINE_BUCKETS,
+    get_all_candidate_subjects,
+    resolve_question_subject,
+)
 
 _VISION_HINT_KEYWORDS = (
     "qwen4",
@@ -354,10 +358,10 @@ class BailianClient:
         )
         user = (
             "课程清单：" + ("、".join(courses) if courses else "（暂无，请判断具体课程）")
-            + "\\n题目：" + title[:5000]
-            + "\\n选项：" + options[:3000]
-            + "\\n已有答案：" + answer[:2000]
-            + "\\n已有解析：" + analysis[:2000]
+            + "\n题目：" + title[:5000]
+            + "\n选项：" + options[:3000]
+            + "\n已有答案：" + answer[:2000]
+            + "\n已有解析：" + analysis[:2000]
         )
         payload: dict[str, Any] = {
             "model": model,
@@ -378,6 +382,8 @@ class BailianClient:
                 subject = str(parsed.get("subject") or "") if isinstance(parsed, dict) else ""
             except (ValueError, TypeError):
                 subject = ""
+        if subject.strip() in LEGACY_DISCIPLINE_BUCKETS:
+            subject = ""
         return resolve_question_subject(
             subject, title, options, config.custom_subjects
         )
