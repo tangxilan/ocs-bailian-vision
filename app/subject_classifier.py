@@ -14,7 +14,7 @@ UNCONFIRMED_COURSE = "待确认"
 
 
 def clean_course_name(value: str) -> str:
-    return re.sub(r"[\\s\\[\\]【】()（）\"'“”]+", " ", str(value or "")).strip()
+    return re.sub(r"[\s\[\]【】()（）\"'“”]+", " ", str(value or "")).strip()
 
 
 def get_all_candidate_subjects(custom_subjects: list[str] | None = None) -> list[str]:
