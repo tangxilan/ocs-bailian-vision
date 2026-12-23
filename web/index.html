@@ -128,8 +128,8 @@
         <div class="card">
           <div class="card-header">
             <div>
-              <h2>按学科导出题库</h2>
-              <span class="muted">选择一个学科，导出该学科的完整题库；不选学科则导出全部题目。</span>
+              <h2>按课程导出题库</h2>
+              <span class="muted">选择一门课程，导出该课程的完整题库；不选课程则导出全部题目。</span>
             </div>
           </div>
           <div class="subject-add-row">
@@ -141,15 +141,15 @@
               <option value="csv">CSV（Excel 可打开）</option>
             </select>
             <button type="button" class="btn btn-primary" id="exportSubjectBankBtn">导出题库</button>
-            <span class="muted" id="bankExportHint">正在读取学科...</span>
+            <span class="muted" id="bankExportHint">正在读取课程...</span>
           </div>
         </div>
 
         <div class="card subject-auto-card">
           <div class="card-header">
             <div>
-              <h2 style="margin-bottom:2px;">按学科自动分类收藏</h2>
-              <span class="muted">答题时 AI 会自动识别题目所属学科，勾选以下科目后，对应题目将自动收藏并归类到相应复习分组</span>
+              <h2 style="margin-bottom:2px;">按课程自动分类收藏</h2>
+              <span class="muted">答题时优先读取 OCS 页面课程名称；未获取到时由 AI 结合课程清单识别。勾选课程后，对应题目将自动收藏并归档</span>
             </div>
             <button type="button" class="btn btn-secondary btn-sm" id="autoSaveExistingBtn">整理已有题库（匹配旧题入本）</button>
           </div>
@@ -168,8 +168,8 @@
           <div id="subjectCheckGrid" class="subject-check-grid"></div>
 
           <div class="subject-add-row">
-            <input type="text" id="newSubjectInput" class="input" style="max-width:240px;" placeholder="添加自定义科目，如：数据库原理" />
-            <button type="button" class="btn btn-secondary btn-sm" id="addCustomSubjectBtn">+ 添加并勾选</button>
+            <input type="text" id="newSubjectInput" class="input" style="max-width:240px;" placeholder="添加课程名称，如：数据库原理" />
+            <button type="button" class="btn btn-secondary btn-sm" id="addCustomSubjectBtn">+ 添加课程并勾选</button>
           </div>
         </div>
 
@@ -232,8 +232,8 @@
         <div class="card subject-auto-card">
           <div class="card-header">
             <div>
-              <h2 style="margin-bottom:2px;">按学科自动分类收藏</h2>
-              <span class="muted">答题时 AI 会自动识别题目所属学科，勾选以下科目后，对应题目将自动收藏并归类到相应复习分组</span>
+              <h2 style="margin-bottom:2px;">按课程自动分类收藏</h2>
+              <span class="muted">答题时优先读取 OCS 页面课程名称；未获取到时由 AI 结合课程清单识别。勾选课程后，对应题目将自动收藏并归档</span>
             </div>
             <button type="button" class="btn btn-secondary btn-sm" id="autoSaveExistingBtn">整理已有题库（匹配旧题入本）</button>
           </div>
@@ -252,8 +252,8 @@
           <div id="subjectCheckGrid" class="subject-check-grid"></div>
 
           <div class="subject-add-row">
-            <input type="text" id="newSubjectInput" class="input" style="max-width:240px;" placeholder="添加自定义科目，如：数据库原理" />
-            <button type="button" class="btn btn-secondary btn-sm" id="addCustomSubjectBtn">+ 添加并勾选</button>
+            <input type="text" id="newSubjectInput" class="input" style="max-width:240px;" placeholder="添加课程名称，如：数据库原理" />
+            <button type="button" class="btn btn-secondary btn-sm" id="addCustomSubjectBtn">+ 添加课程并勾选</button>
           </div>
         </div>
 
