@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import json
 import time
 from contextlib import asynccontextmanager
@@ -528,6 +530,58 @@ def create_app(
     async def export_questions():
         items = db.export_questions()
         return {"count": len(items), "items": items}
+
+    @app.get("/api/questions/subjects")
+    async def list_question_subjects():
+        return {"subjects": db.list_question_subjects()}
+
+    @app.get("/api/questions/export/by-subject")
+    async def export_questions_by_subject(
+        subject: str = Query(default=""),
+        format: str = Query(default="json"),
+    ):
+        """Export every question for one subject, or all subjects when subject is empty."""
+        normalized_format = (format or "json").strip().lower()
+        if normalized_format not in {"json", "csv"}:
+            raise HTTPException(status_code=400, detail="导出格式仅支持 JSON 或 CSV")
+
+        items = db.get_questions_for_export()
+        if subject.strip():
+            items = [item for item in items if (item.get("subject") or "").strip() == subject.strip()]
+        safe_subject = "".join(
+            char if char.isalnum() or char in "-_" else "_" for char in subject.strip()
+        ) or "全部学科"
+        filename_base = f"ocs_question_bank_{safe_subject}"
+
+        if normalized_format == "csv":
+            fields = [
+                "id", "subject", "q_type", "title", "raw_title", "options",
+                "answer", "analysis", "image_hashes", "image_thumbnails",
+                "has_images", "image_count", "model", "source", "hit_count",
+                "is_saved", "review_group", "review_note", "mastered",
+                "created_at", "updated_at",
+            ]
+            buffer = io.StringIO(newline="")
+            writer = csv.DictWriter(buffer, fieldnames=fields, extrasaction="ignore")
+            writer.writeheader()
+            for item in items:
+                row = dict(item)
+                for key in ("image_hashes", "image_thumbnails"):
+                    row[key] = json.dumps(row.get(key) or [], ensure_ascii=False)
+                writer.writerow(row)
+            content = ("\ufeff" + buffer.getvalue()).encode("utf-8")
+            media_type = "text/csv; charset=utf-8"
+            filename = f"{filename_base}.csv"
+        else:
+            content = json.dumps(items, ensure_ascii=False, indent=2).encode("utf-8")
+            media_type = "application/json; charset=utf-8"
+            filename = f"{filename_base}.json"
+
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+        )
 
     @app.post("/api/questions/import")
     async def import_questions(payload: Any = Body(...)):
