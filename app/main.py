@@ -317,11 +317,11 @@ def create_app(
                 if subject != (cached.get("subject") or "") or (should_auto_save and not cached.get("is_saved")):
                     db.update_question(
                         cached["id"],
-                        is_saved=True,
-                        review_group=target_group,
+                        is_saved=True if should_auto_save else None,
+                        review_group=target_group if should_auto_save else None,
                         subject=subject,
                     )
-                    auto_saved = True
+                    auto_saved = should_auto_save and not bool(cached.get("is_saved"))
 
                 log_entry = db.add_log(
                     q_type=q_type,
