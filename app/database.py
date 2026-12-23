@@ -542,6 +542,19 @@ class QuestionBankDB:
             ).fetchall()
             return [self._row_to_question(r) for r in rows]
 
+    def list_question_subjects(self) -> list[str]:
+        """Return distinct, non-empty subjects currently represented in the question bank."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT TRIM(subject) AS subject
+                FROM questions
+                WHERE subject IS NOT NULL AND TRIM(subject) != ''
+                ORDER BY subject COLLATE NOCASE ASC
+                """
+            ).fetchall()
+            return [str(row["subject"]) for row in rows]
+
     def export_questions(self) -> list[dict[str, Any]]:
         return self.get_questions_for_export()
 
