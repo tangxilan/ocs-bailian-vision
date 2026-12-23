@@ -1600,6 +1600,32 @@ $("addCustomSubjectBtn")?.addEventListener("click", async () => {
   input.value = "";
   await saveSubjectConfig();
 });
+
+$("reclassifyExistingBtn")?.addEventListener("click", async () => {
+  const btn = $("reclassifyExistingBtn");
+  if (!confirm("将使用百炼 AI 重新识别“待确认”和旧版宽泛学科分类的题目。已有明确课程名称的题目及人工纠正结果不会被覆盖。继续吗？")) return;
+  btn.disabled = true;
+  const oldText = btn.textContent;
+  btn.textContent = "AI 识别中…";
+  try {
+    const r = await apiFetch("/api/questions/reclassify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ max_items: 500 }),
+    });
+    toast(`扫描 ${r.scanned} 题，更新 ${r.updated} 题，确认课程 ${r.classified} 题，待确认 ${r.unconfirmed} 题，失败 ${r.failed} 题`, r.failed ? "err" : "ok");
+    loadBankExportSubjects();
+    loadBank();
+    loadReview();
+    loadLogsAndStats();
+  } catch (err) {
+    toast(`批量重新识别失败：${err.message}`, "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = oldText;
+  }
+});
+
 $("autoSaveExistingBtn")?.addEventListener("click", async () => {
   const r = await apiFetch("/api/review/auto-save-existing", { method: "POST" });
   if (r.stats) renderStats(r.stats);
