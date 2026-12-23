@@ -125,6 +125,26 @@
           </div>
         </header>
 
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>按学科导出题库</h2>
+              <span class="muted">选择一个学科，导出该学科的完整题库；不选学科则导出全部题目。</span>
+            </div>
+          </div>
+          <div class="subject-add-row">
+            <select id="bankExportSubject" class="input" style="max-width:280px;">
+              <option value="">全部学科</option>
+            </select>
+            <select id="bankExportFormat" class="input" style="max-width:140px;">
+              <option value="json">JSON（可重新导入）</option>
+              <option value="csv">CSV（Excel 可打开）</option>
+            </select>
+            <button type="button" class="btn btn-primary" id="exportSubjectBankBtn">导出题库</button>
+            <span class="muted" id="bankExportHint">正在读取学科...</span>
+          </div>
+        </div>
+
         <div class="card subject-auto-card">
           <div class="card-header">
             <div>
