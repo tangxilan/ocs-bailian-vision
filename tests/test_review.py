@@ -212,9 +212,9 @@ def test_subject_classifier_and_auto_save_by_checked_subjects(tmp_path: Path):
     from app.config import AppConfig
     from app.subject_classifier import evaluate_auto_save, resolve_question_subject
 
-    # 1. Alias & keyword resolution
-    assert resolve_question_subject("高数", "随便一题") == "高等数学"
-    assert resolve_question_subject("", "求函数极限与偏导数") == "高等数学"
+    # 1. Course-name classification: do not expand abbreviations or guess from keywords.
+    assert resolve_question_subject("高数", "随便一题") == "高数"
+    assert resolve_question_subject("", "求函数极限与偏导数") == "待确认"
     assert resolve_question_subject("数据库原理", "B+树索引", custom_subjects=["数据库原理"]) == "数据库原理"
 
     # 2. Policy evaluation
@@ -266,7 +266,7 @@ def test_query_auto_saves_checked_subject_and_retro_collects(tmp_path: Path):
     assert put_sub.json()["auto_save_subjects"] == ["高等数学"]
 
     # Query 1: 高等数学 -> MUST auto-save into review_group="高等数学"
-    fake.replies.append('{"answer": "2x", "analysis": "幂函数求导", "subject": "高数"}')
+    fake.replies.append('{"answer": "2x", "analysis": "幂函数求导", "subject": "高等数学"}')
     r1 = client.post(
         "/api/query",
         json={"type": "completion", "title": "x^2的导数是？"},
