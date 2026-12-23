@@ -560,6 +560,58 @@ $("qModalSave").addEventListener("click", async () => {
   }
 });
 
+async function loadBankExportSubjects() {
+  const select = $("bankExportSubject");
+  if (!select) return;
+  try {
+    const res = await apiFetch("/api/questions/subjects");
+    const current = select.value;
+    select.innerHTML = '<option value="">全部学科</option>';
+    (res.subjects || []).forEach((subject) => {
+      const option = document.createElement("option");
+      option.value = subject;
+      option.textContent = subject;
+      select.appendChild(option);
+    });
+    select.value = current;
+    $("bankExportHint").textContent = `共 ${(res.subjects || []).length} 个有题目的学科`;
+  } catch (err) {
+    $("bankExportHint").textContent = `学科列表加载失败：${err.message}`;
+  }
+}
+
+$("exportSubjectBankBtn")?.addEventListener("click", async () => {
+  const subject = $("bankExportSubject").value;
+  const format = $("bankExportFormat").value;
+  const btn = $("exportSubjectBankBtn");
+  btn.disabled = true;
+  try {
+    const params = new URLSearchParams({ subject, format });
+    const response = await fetch(`/api/questions/export/by-subject?${params.toString()}`);
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}));
+      throw new Error(err.detail || err.error || `HTTP ${response.status}`);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `ocs_question_bank_${subject || "全部学科"}_${new Date().toISOString().slice(0, 10)}.${format}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    const disposition = response.headers.get("Content-Disposition") || "";
+    const countMatch = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+    $("bankExportHint").textContent = "导出已开始";
+    toast(`已开始导出「${subject || "全部学科"}」题库（${format.toUpperCase()}）`, "ok");
+  } catch (err) {
+    toast(`导出失败：${err.message}`, "err");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 $("exportBankBtn").addEventListener("click", async () => {
   const data = await apiFetch("/api/questions/export");
   const blob = new Blob([JSON.stringify(data.items, null, 2)], { type: "application/json" });
@@ -1554,6 +1606,7 @@ $("autoSaveExistingBtn")?.addEventListener("click", async () => {
 });
 
 /* ---------- Init ---------- */
+loadBankExportSubjects();
 refreshHealth();
 loadLogsAndStats();
 loadSubjectConfig();
