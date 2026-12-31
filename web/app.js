@@ -69,8 +69,14 @@ async function apiFetch(url, opts = {}) {
 
 function switchTab(tab) {
   state.activeTab = tab;
-  document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  document.querySelectorAll(".nav-btn").forEach((b) => {
+    const active = b.dataset.tab === tab;
+    b.classList.toggle("active", active);
+    if (active) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
+  window.scrollTo({ top: 0, behavior: "instant" });
   if (tab === "bank") loadBank();
   if (tab === "review") loadReview();
   if (tab === "ocs") loadOcsConfig();
@@ -82,7 +88,39 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
   btn.addEventListener("click", () => switchTab(btn.dataset.tab));
 });
 
-$("gotoReviewSubjectsBtn")?.addEventListener("click", () => switchTab("review"));
+function openCourseSettings() {
+  switchTab("bank");
+  $("courseSettingsCard").scrollIntoView({ block: "start" });
+  $("revAutoSaveEnabled").focus({ preventScroll: true });
+}
+$("gotoReviewSubjectsBtn")?.addEventListener("click", openCourseSettings);
+$("reviewCourseSettingsBtn")?.addEventListener("click", openCourseSettings);
+
+/* ---------- Appearance ---------- */
+function setTheme(theme) {
+  const dark = theme === "dark";
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  $("themeToggle").setAttribute("aria-label", dark ? "切换到浅色模式" : "切换到深色模式");
+  $("themeToggleLabel").textContent = dark ? "切换浅色" : "切换深色";
+  try { localStorage.setItem("ocs-ui-theme", dark ? "dark" : "light"); } catch {}
+}
+let initialTheme = "light";
+try { initialTheme = localStorage.getItem("ocs-ui-theme") || "light"; } catch {}
+setTheme(initialTheme);
+$("themeToggle").addEventListener("click", () => {
+  setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+});
+
+function activateOnKey(element, callback) {
+  element?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      callback();
+    }
+  });
+}
+activateOnKey(document.querySelector(".file-label"), () => $("importBankInput").click());
+activateOnKey($("pgDropzone"), () => $("pgFileInput").click());
 
 /* ---------- Lightbox ---------- */
 function openLightbox(src) {
@@ -92,6 +130,49 @@ function openLightbox(src) {
 $("lightboxClose").addEventListener("click", () => $("lightboxModal").classList.add("hidden"));
 $("lightboxModal").addEventListener("click", (e) => {
   if (e.target === $("lightboxModal")) $("lightboxModal").classList.add("hidden");
+});
+
+/* ---------- Dialog keyboard support ---------- */
+const dialogIds = ["questionModal", "rethinkModal", "lightboxModal"];
+const dialogTriggers = new Map();
+function visibleDialog() {
+  return dialogIds.map($).reverse().find((el) => !el.classList.contains("hidden"));
+}
+function dialogControls(dialog) {
+  return [...dialog.querySelectorAll("button:not(:disabled), input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex='0']")]
+    .filter((el) => el.getClientRects().length > 0);
+}
+dialogIds.forEach((id) => {
+  const dialog = $(id);
+  new MutationObserver(() => {
+    if (!dialog.classList.contains("hidden")) {
+      if (!dialogTriggers.has(id)) dialogTriggers.set(id, document.activeElement);
+      if (visibleDialog() === dialog && !dialog.contains(document.activeElement)) {
+        dialogControls(dialog)[0]?.focus();
+      }
+    } else if (dialogTriggers.has(id)) {
+      const trigger = dialogTriggers.get(id);
+      dialogTriggers.delete(id);
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    }
+  }).observe(dialog, { attributes: true, attributeFilter: ["class"] });
+});
+document.addEventListener("keydown", (e) => {
+  const dialog = visibleDialog();
+  if (!dialog) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    dialog.classList.add("hidden");
+  } else if (e.key === "Tab") {
+    const controls = dialogControls(dialog);
+    const first = controls[0], last = controls.at(-1);
+    if (!first) return;
+    if (e.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+      e.preventDefault(); last.focus();
+    } else if (!e.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+      e.preventDefault(); first.focus();
+    }
+  }
 });
 
 /* ---------- Stats & Monitor ---------- */
@@ -111,10 +192,10 @@ function renderThumbsHtml(thumbs) {
   return `<div class="q-thumbs">${thumbs
     .map(
       (src, i) => `
-      <div class="thumb-wrap" data-src="${escapeHtml(src)}">
+      <button type="button" class="thumb-wrap" data-src="${escapeHtml(src)}" aria-label="查看图片${i + 1}">
         <span class="thumb-tag">[图片${i + 1}]</span>
-        <img src="${escapeHtml(src)}" alt="图片${i + 1}" />
-      </div>`
+        <img src="${escapeHtml(src)}" alt="图片${i + 1}" loading="lazy" />
+      </button>`
     )
     .join("")}</div>`;
 }
@@ -137,7 +218,7 @@ function buildLogCard(log) {
       ? `<button type="button" class="btn-star ${log.is_saved ? "saved" : ""}">${log.is_saved ? "★ 已收藏" : "☆ 收藏复习"}</button>`
       : "";
   const rethinkBtnHtml = log.title
-    ? `<button type="button" class="btn-rethink" title="换用更强模型或提升推理预算重新思考此题">🔄 重思考</button>`
+    ? `<button type="button" class="btn-rethink" title="换用更强模型或提升推理预算重新思考此题">重新思考</button>`
     : "";
 
   div.innerHTML = `
@@ -339,7 +420,7 @@ async function loadBank() {
       div.innerHTML = `
         <div class="q-meta">
           <div class="q-meta-left">
-            <input type="checkbox" class="q-select-box" ${checked ? "checked" : ""} />
+            <input type="checkbox" class="q-select-box" aria-label="选择题目" ${checked ? "checked" : ""} />
             <span class="badge">${escapeHtml(typeLabel)}</span>
             ${item.subject ? `<span class="badge badge-subject">${escapeHtml(item.subject)}</span>` : ""}
             ${item.has_images ? `<span class="badge badge-vision">含图 ×${item.image_count}</span>` : ""}
@@ -349,7 +430,7 @@ async function loadBank() {
           </div>
           <div class="q-meta-right">
             <button type="button" class="btn-star ${item.is_saved ? "saved" : ""}">${item.is_saved ? "★ 已收藏" : "☆ 收藏"}</button>
-            <button class="btn btn-secondary btn-sm rethink-btn">🔄 重思考</button>
+            <button class="btn btn-secondary btn-sm rethink-btn">重新思考</button>
             <button class="btn btn-secondary btn-sm edit-btn">编辑</button>
             <button class="btn btn-danger-ghost btn-sm del-btn">删除</button>
           </div>
@@ -705,7 +786,7 @@ function renderFlashcard() {
         ${item.mastered ? `<span class="badge badge-mastered">已掌握</span>` : `<span class="badge badge-cache">待复习</span>`}
       </div>
       <div class="q-meta-right">
-        <button class="btn btn-secondary btn-sm" id="fcRethinkBtn">🔄 重新思考</button>
+        <button class="btn btn-secondary btn-sm" id="fcRethinkBtn">重新思考</button>
         <button class="btn btn-secondary btn-sm" id="fcEditNoteBtn">编辑笔记</button>
       </div>
     </div>
@@ -719,7 +800,7 @@ function renderFlashcard() {
             ? `<div class="q-answer">答案：${escapeHtml(item.answer)}</div>
                ${item.analysis ? `<div class="q-analysis">解析：${escapeHtml(item.analysis)}</div>` : ""}
                ${item.review_note ? `<div class="q-note">我的笔记：${escapeHtml(item.review_note)}</div>` : ""}`
-            : `<div class="answer-masked" id="fcRevealBtn">点击或按空格键显示答案与解析</div>`
+            : `<button type="button" class="answer-masked" id="fcRevealBtn">点击或按空格键显示答案与解析</button>`
         }
       </div>
     </div>
@@ -817,7 +898,7 @@ async function loadReview() {
       const typeLabel = TYPE_NAMES[item.q_type] || item.q_type;
       const checked = state.reviewSelected.has(item.id);
       const ansHtml = state.reviewHideAnswer
-        ? `<div class="answer-masked reveal-one">点击显示答案与解析</div>
+        ? `<button type="button" class="answer-masked reveal-one">点击显示答案与解析</button>
            <div class="hidden-answer hidden">
              <div class="q-answer">答案：${escapeHtml(item.answer)}</div>
              ${item.analysis ? `<div class="q-analysis">解析：${escapeHtml(item.analysis)}</div>` : ""}
@@ -828,7 +909,7 @@ async function loadReview() {
       div.innerHTML = `
         <div class="q-meta">
           <div class="q-meta-left">
-            <input type="checkbox" class="q-select-box" ${checked ? "checked" : ""} />
+            <input type="checkbox" class="q-select-box" aria-label="选择题目" ${checked ? "checked" : ""} />
             <span class="badge">${escapeHtml(typeLabel)}</span>
             <span class="badge badge-group">${escapeHtml(item.review_group || "默认复习本")}</span>
             ${item.has_images ? `<span class="badge badge-vision">含图 ×${item.image_count}</span>` : ""}
@@ -836,7 +917,7 @@ async function loadReview() {
           </div>
           <div class="q-meta-right">
             <button class="btn btn-secondary btn-sm master-btn">${item.mastered ? "取消掌握" : "✓ 已掌握"}</button>
-            <button class="btn btn-secondary btn-sm rethink-btn">🔄 重思考</button>
+            <button class="btn btn-secondary btn-sm rethink-btn">重新思考</button>
             <button class="btn btn-secondary btn-sm edit-btn">编辑/笔记</button>
             <button class="btn btn-danger-ghost btn-sm unsave-btn">移出</button>
           </div>
@@ -1015,8 +1096,8 @@ $("reviewExportJsonBtn").addEventListener("click", async () => {
 window.addEventListener("keydown", (e) => {
   if (state.activeTab !== "review" || state.reviewMode !== "flashcard") return;
   const tag = (e.target?.tagName || "").toLowerCase();
-  if (tag === "input" || tag === "textarea" || tag === "select") return;
-  if (!$("questionModal").classList.contains("hidden")) return;
+  if (["input", "textarea", "select", "button"].includes(tag) || e.target?.isContentEditable) return;
+  if (["questionModal", "rethinkModal", "lightboxModal"].some((id) => !$(id).classList.contains("hidden"))) return;
   if (e.code === "Space") {
     e.preventDefault();
     state.flashcardRevealed = !state.flashcardRevealed;
@@ -1782,3 +1863,4 @@ $("rethinkRunBtn")?.addEventListener("click", async () => {
     btn.textContent = "再次重新思考";
   }
 });
+
