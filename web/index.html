@@ -3,50 +3,54 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OCS 百炼图文题库 · 图片题优化版</title>
+  <title>OCS 百炼图文题库</title>
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
+  <a class="skip-link" href="#mainContent">跳到主要内容</a>
   <div class="app-shell">
     <!-- Left Sidebar -->
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-icon">题</div>
+        <div class="brand-icon" aria-hidden="true">题</div>
         <div>
           <div class="brand-title">OCS 百炼图文题库</div>
-          <div class="brand-sub">支持 OCS 图片题优化 · <span id="appVersionBadge"></span></div>
+          <div class="brand-sub">图文题库工作台 <span id="appVersionBadge"></span></div>
         </div>
       </div>
 
-      <nav class="nav-list">
-        <button class="nav-btn active" data-tab="monitor">
-          <span class="nav-dot"></span>
+      <nav class="nav-list" aria-label="主要导航">
+        <button class="nav-btn active" data-tab="monitor" aria-current="page">
+          <span class="nav-dot" aria-hidden="true"></span>
           <span>实时监控</span>
         </button>
         <button class="nav-btn" data-tab="bank">
-          <span class="nav-dot"></span>
+          <span class="nav-dot" aria-hidden="true"></span>
           <span>本地题库</span>
         </button>
         <button class="nav-btn" data-tab="review">
-          <span class="nav-dot"></span>
-          <span>复习本 <span class="nav-badge" id="savedCountBadge">0</span></span>
+          <span class="nav-dot" aria-hidden="true"></span>
+          <span>复习本</span><span class="nav-badge" id="savedCountBadge" aria-label="收藏题目数">0</span>
         </button>
         <button class="nav-btn" data-tab="bailian">
-          <span class="nav-dot"></span>
+          <span class="nav-dot" aria-hidden="true"></span>
           <span>百炼配置</span>
         </button>
         <button class="nav-btn" data-tab="ocs">
-          <span class="nav-dot"></span>
+          <span class="nav-dot" aria-hidden="true"></span>
           <span>OCS 配置</span>
         </button>
         <button class="nav-btn" data-tab="playground">
-          <span class="nav-dot"></span>
+          <span class="nav-dot" aria-hidden="true"></span>
           <span>图文调试台</span>
         </button>
       </nav>
 
       <div class="sidebar-footer">
-        <div class="status-pill" id="serverStatusPill">
+        <button type="button" class="theme-toggle" id="themeToggle" aria-label="切换到深色模式">
+          <span class="theme-symbol" aria-hidden="true"></span><span id="themeToggleLabel">切换深色</span>
+        </button>
+        <div class="status-pill" id="serverStatusPill" role="status">
           <span class="status-indicator" id="statusDot"></span>
           <span id="statusText">连接中...</span>
         </div>
@@ -55,13 +59,13 @@
     </aside>
 
     <!-- Main Content -->
-    <main class="main-content">
+    <main class="main-content" id="mainContent" tabindex="-1">
       <!-- 1. Monitor Tab -->
       <section class="tab-panel active" id="tab-monitor">
         <header class="page-header">
           <div>
             <h1>实时搜题监控</h1>
-            <p>自动接收 OCS 请求并实时渲染题目图片缩略图、百炼模型回复与缓存命中状态</p>
+            <p>查看 OCS 实时搜题请求、图片识别结果与缓存状态。</p>
           </div>
           <div class="header-actions">
             <button class="btn btn-secondary" id="refreshLogsBtn">刷新</button>
@@ -94,11 +98,11 @@
 
         <div class="card">
           <div class="card-header">
-            <h2>搜题记录流 (SSE 实时推送)</h2>
+            <h2>搜题记录</h2>
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-              <span class="badge" id="monitorAutoSaveHint">按学科自动收藏：未开启</span>
-              <button type="button" class="btn btn-secondary btn-sm" id="gotoReviewSubjectsBtn">设置学科</button>
-              <span class="muted" id="sseStateLabel">实时流已连接</span>
+              <span class="badge" id="monitorAutoSaveHint">按课程自动收藏：未开启</span>
+              <button type="button" class="btn btn-secondary btn-sm" id="gotoReviewSubjectsBtn">课程设置</button>
+              <span class="muted" id="sseStateLabel" role="status">实时流连接中…</span>
             </div>
           </div>
           <div id="logsList" class="logs-list">
@@ -112,18 +116,28 @@
         <header class="page-header">
           <div>
             <h1>本地题库管理</h1>
-            <p>按题目文本 + 有序图片 SHA-256 哈希精确缓存，同干不同图绝不串题</p>
+            <p>搜索、编辑与分类本地题目，按课程导出题库。</p>
           </div>
           <div class="header-actions">
             <button class="btn btn-primary" id="addQuestionBtn">+ 新增题目</button>
             <button class="btn btn-secondary" id="exportBankBtn">导出 JSON</button>
-            <label class="btn btn-secondary file-label">
+            <label class="btn btn-secondary file-label" tabindex="0" role="button">
               导入 JSON
               <input type="file" id="importBankInput" accept=".json" hidden />
             </label>
             <button class="btn btn-danger-ghost" id="clearBankBtn">清空题库</button>
           </div>
         </header>
+
+        <div class="toolbar card">
+          <input type="text" id="bankSearchInput" aria-label="搜索本地题库" class="input" placeholder="搜索题干、选项、答案或笔记..." />
+          <div class="segmented" id="bankFilterGroup">
+            <button class="seg-btn active" data-filter="all">全部</button>
+            <button class="seg-btn" data-filter="image">仅含图题</button>
+            <button class="seg-btn" data-filter="text">纯文本题</button>
+            <button class="seg-btn" data-filter="saved">仅复习本</button>
+          </div>
+        </div>
 
         <div class="card">
           <div class="card-header">
@@ -133,10 +147,10 @@
             </div>
           </div>
           <div class="subject-add-row">
-            <select id="bankExportSubject" class="input" style="max-width:280px;">
+            <select id="bankExportSubject" aria-label="导出课程" class="input" style="max-width:280px;">
               <option value="">全部课程</option>
             </select>
-            <select id="bankExportFormat" class="input" style="max-width:140px;">
+            <select id="bankExportFormat" aria-label="导出格式" class="input" style="max-width:140px;">
               <option value="json">JSON（可重新导入）</option>
               <option value="csv">CSV（Excel 可打开）</option>
             </select>
@@ -145,7 +159,7 @@
           </div>
         </div>
 
-        <div class="card subject-auto-card">
+        <div class="card subject-auto-card" id="courseSettingsCard">
           <div class="card-header">
             <div>
               <h2 style="margin-bottom:2px;">按课程自动分类收藏</h2>
@@ -168,18 +182,8 @@
           <div id="subjectCheckGrid" class="subject-check-grid"></div>
 
           <div class="subject-add-row">
-            <input type="text" id="newSubjectInput" class="input" style="max-width:240px;" placeholder="添加课程名称，如：数据库原理" />
+            <input type="text" id="newSubjectInput" aria-label="新课程名称" class="input" style="max-width:240px;" placeholder="添加课程名称，如：数据库原理" />
             <button type="button" class="btn btn-secondary btn-sm" id="addCustomSubjectBtn">+ 添加课程并勾选</button>
-          </div>
-        </div>
-
-        <div class="toolbar card">
-          <input type="text" id="bankSearchInput" class="input" placeholder="搜索题干、选项、答案或笔记..." />
-          <div class="segmented" id="bankFilterGroup">
-            <button class="seg-btn active" data-filter="all">全部</button>
-            <button class="seg-btn" data-filter="image">仅含图题</button>
-            <button class="seg-btn" data-filter="text">纯文本题</button>
-            <button class="seg-btn" data-filter="saved">仅复习本</button>
           </div>
         </div>
 
@@ -192,7 +196,7 @@
             <span class="muted">已选 <strong id="bankSelectedCount">0</strong> 题</span>
           </div>
           <div class="batch-actions">
-            <input type="text" id="bankBatchGroupInput" class="input batch-group-input" placeholder="分组名称（默认复习本）" />
+            <input type="text" id="bankBatchGroupInput" aria-label="批量收藏分组" class="input batch-group-input" placeholder="分组名称（默认复习本）" />
             <button class="btn btn-primary btn-sm" id="batchSaveBtn">批量加入复习本</button>
             <button class="btn btn-secondary btn-sm" id="batchUnsaveBtn">移出复习本</button>
             <button class="btn btn-secondary btn-sm" id="batchExportHtmlBtn">导出所选讲义(HTML)</button>
@@ -219,8 +223,8 @@
       <section class="tab-panel" id="tab-review">
         <header class="page-header">
           <div>
-            <h1>我的复习本（精选错题 / 重点题）</h1>
-            <p>支持按课程分组、记录个人笔记、隐藏答案背题、闪卡刷题，以及导出带图片的 HTML 打印讲义</p>
+            <h1>我的复习本</h1>
+            <p>按课程复习收藏的题目，记录笔记、隐藏答案自测或导出讲义。</p>
           </div>
           <div class="header-actions">
             <button class="btn btn-primary" id="reviewExportHtmlBtn">导出图文讲义 (HTML/可打印PDF)</button>
@@ -229,37 +233,17 @@
           </div>
         </header>
 
-        <div class="card subject-auto-card">
-          <div class="card-header">
-            <div>
-              <h2 style="margin-bottom:2px;">按课程自动分类收藏</h2>
-              <span class="muted">答题时优先读取 OCS 页面课程名称；未获取到时由 AI 结合课程清单识别。勾选课程后，对应题目将自动收藏并归档</span>
-            </div>
-            <button type="button" class="btn btn-secondary btn-sm" id="autoSaveExistingBtn">整理已有题库（匹配旧题入本）</button>
+        <div class="card review-course-link">
+          <div>
+            <h2>课程自动归档</h2>
+            <p class="muted">在本地题库中统一管理自动收藏课程与历史题目分类。</p>
           </div>
-
-          <div class="subject-toggles">
-            <label class="checkbox-label">
-              <input type="checkbox" id="revAutoSaveEnabled" />
-              <span><strong>开启按课程自动归档</strong></span>
-            </label>
-            <label class="checkbox-label">
-              <input type="checkbox" id="revAutoSaveAll" />
-              <span>全部课程都自动收藏（不限课程，按识别结果自动分科归档）</span>
-            </label>
-          </div>
-
-          <div id="subjectCheckGrid" class="subject-check-grid"></div>
-
-          <div class="subject-add-row">
-            <input type="text" id="newSubjectInput" class="input" style="max-width:240px;" placeholder="添加课程名称，如：数据库原理" />
-            <button type="button" class="btn btn-secondary btn-sm" id="addCustomSubjectBtn">+ 添加课程并勾选</button>
-          </div>
+          <button type="button" class="btn btn-secondary" id="reviewCourseSettingsBtn">打开课程设置</button>
         </div>
 
         <div class="toolbar card">
-          <input type="text" id="reviewSearchInput" class="input" placeholder="搜索复习本题干、选项或我的笔记..." />
-          <select id="reviewGroupSelect" class="input" style="width:180px;">
+          <input type="text" id="reviewSearchInput" aria-label="搜索复习本" class="input" placeholder="搜索复习本题干、选项或我的笔记..." />
+          <select id="reviewGroupSelect" aria-label="复习分组" class="input" style="width:180px;">
             <option value="">全部分组</option>
           </select>
           <div class="segmented" id="reviewMasteryGroup">
@@ -325,7 +309,7 @@
           <div class="card-header">
             <h2>账号可用模型列表 (<span id="fetchedModelsCount">0</span>)</h2>
             <div class="header-actions">
-              <input type="text" id="fetchedModelsFilter" class="input" style="width:220px;padding:6px 10px;" placeholder="搜索模型 ID，如 qwen4 / vl" />
+              <input type="text" id="fetchedModelsFilter" aria-label="搜索模型" class="input" style="width:220px;padding:6px 10px;" placeholder="搜索模型 ID，如 qwen4 / vl" />
               <button type="button" class="btn btn-secondary btn-sm" id="closeModelsPanelBtn">收起</button>
             </div>
           </div>
@@ -336,7 +320,7 @@
           <div class="card">
             <h2>百炼 API 与模型</h2>
             <div class="form-group">
-              <label>百炼 API Key (DASHSCOPE_API_KEY)</label>
+              <label for="cfgApiKey">百炼 API Key (DASHSCOPE_API_KEY)</label>
               <div class="input-with-btn">
                 <input type="password" id="cfgApiKey" class="input" placeholder="sk-xxxxxxxxxxxxxxxx" autocomplete="off" />
                 <button type="button" class="btn btn-secondary" id="toggleKeyBtn">显示</button>
@@ -345,7 +329,7 @@
             </div>
 
             <div class="form-group">
-              <label>百炼 Base URL (兼容 OpenAI 模式)</label>
+              <label for="cfgBaseUrl">百炼 Base URL (兼容 OpenAI 模式)</label>
               <div class="preset-row">
                 <button type="button" class="chip" data-baseurl="https://dashscope.aliyuncs.com/compatible-mode/v1">华北2 (公共)</button>
                 <button type="button" class="chip" data-baseurl="https://dashscope-intl.aliyuncs.com/compatible-mode/v1">新加坡 (国际)</button>
@@ -374,7 +358,7 @@
                 </label>
               </div>
               <div class="form-group" style="margin-bottom:8px;">
-                <label>自动推荐策略</label>
+                <label for="cfgAutoStrategy">自动推荐策略</label>
                 <select id="cfgAutoStrategy" class="input">
                   <option value="balanced">均衡推荐（最新 Plus 识图 + 最新 Flash 纯文本）</option>
                   <option value="quality">效果优先（最新 Max 旗舰模型）</option>
@@ -385,14 +369,14 @@
             </div>
 
             <div class="form-group">
-              <label>视觉识图模型 (题目含图片时自动启用)</label>
+              <label for="cfgVisionModel">视觉识图模型 (题目含图片时自动启用)</label>
               <div class="preset-row" id="visionPresetsRow"></div>
               <input type="text" id="cfgVisionModel" class="input" />
               <small class="hint">快捷标签随百炼最新模型列表动态更新；支持手动输入任意模型 ID。</small>
             </div>
 
             <div class="form-group">
-              <label>纯文本模型 (题目无图片时自动启用，省钱更快)</label>
+              <label for="cfgTextModel">纯文本模型 (题目无图片时自动启用，省钱更快)</label>
               <div class="preset-row" id="textPresetsRow"></div>
               <input type="text" id="cfgTextModel" class="input" />
             </div>
@@ -428,11 +412,11 @@
 
             <div class="two-col">
               <div class="form-group">
-                <label>最小图片边长 (px)</label>
+                <label for="cfgMinDim">最小图片边长 (px)</label>
                 <input type="number" id="cfgMinDim" class="input" min="14" max="512" />
               </div>
               <div class="form-group">
-                <label>最大图片边长 (px)</label>
+                <label for="cfgMaxDim">最大图片边长 (px)</label>
                 <input type="number" id="cfgMaxDim" class="input" min="256" max="4096" />
               </div>
             </div>
@@ -446,44 +430,44 @@
 
             <div class="two-col">
               <div class="form-group">
-                <label>思考预算 (thinking_budget)</label>
+                <label for="cfgThinkingBudget">思考预算 (thinking_budget)</label>
                 <input type="number" id="cfgThinkingBudget" class="input" min="256" max="16384" />
               </div>
               <div class="form-group">
-                <label>最大输出 (max_tokens)</label>
+                <label for="cfgMaxTokens">最大输出 (max_tokens)</label>
                 <input type="number" id="cfgMaxTokens" class="input" min="256" max="16384" />
               </div>
             </div>
 
             <div class="two-col">
               <div class="form-group">
-                <label>Temperature</label>
+                <label for="cfgTemp">Temperature</label>
                 <input type="number" id="cfgTemp" class="input" step="0.05" min="0" max="2" />
               </div>
               <div class="form-group">
-                <label>最大并发请求数</label>
+                <label for="cfgConcurrency">最大并发请求数</label>
                 <input type="number" id="cfgConcurrency" class="input" min="1" max="20" />
               </div>
             </div>
 
             <div class="two-col">
               <div class="form-group">
-                <label>请求超时 (秒)</label>
+                <label for="cfgTimeout">请求超时 (秒)</label>
                 <input type="number" id="cfgTimeout" class="input" min="5" max="300" />
               </div>
               <div class="form-group">
-                <label>监听端口 (修改需重启生效)</label>
+                <label for="cfgPort">监听端口 (修改需重启生效)</label>
                 <input type="number" id="cfgPort" class="input" min="1" max="65535" />
               </div>
             </div>
 
             <div class="form-group">
-              <label>本地接口访问 Token (可选，留空则免鉴权)</label>
+              <label for="cfgApiToken">本地接口访问 Token (可选，留空则免鉴权)</label>
               <input type="text" id="cfgApiToken" class="input" placeholder="留空表示本机免 Token 直接访问" />
             </div>
 
             <div class="form-group">
-              <label>附加系统提示词 (可选)</label>
+              <label for="cfgCustomPrompt">附加系统提示词 (可选)</label>
               <textarea id="cfgCustomPrompt" class="textarea" rows="3" placeholder="例如：高数题请仔细核对积分上下限与正负号..."></textarea>
             </div>
           </div>
@@ -534,7 +518,7 @@
             <h2>模拟 OCS 上题请求</h2>
             <div class="two-col">
               <div class="form-group">
-                <label>题型</label>
+                <label for="pgType">题型</label>
                 <select id="pgType" class="input">
                   <option value="single">单选题 (single)</option>
                   <option value="multiple">多选题 (multiple)</option>
@@ -552,18 +536,18 @@
             </div>
 
             <div class="form-group">
-              <label>题目内容 (可包含 [图片1]、[图片2] 占位符)</label>
+              <label for="pgTitle">题目内容 (可包含 [图片1]、[图片2] 占位符)</label>
               <textarea id="pgTitle" class="textarea" rows="3" placeholder="例如：如图所示，该函数的导数是？ [图片1]"></textarea>
             </div>
 
             <div class="form-group">
-              <label>选项 (每行一个，选项带图也可写 [图片2])</label>
+              <label for="pgOptions">选项 (每行一个，选项带图也可写 [图片2])</label>
               <textarea id="pgOptions" class="textarea" rows="4" placeholder="A. sin(x)&#10;B. cos(x)&#10;C. -sin(x)&#10;D. -cos(x)"></textarea>
             </div>
 
             <div class="form-group">
               <label>附带图片（支持点击上传、拖拽、或在此页面按 Ctrl+V 粘贴截图）</label>
-              <div class="dropzone" id="pgDropzone">
+              <div class="dropzone" id="pgDropzone" tabindex="0" role="button" aria-label="选择或拖入题目图片">
                 <input type="file" id="pgFileInput" accept="image/*" multiple hidden />
                 <div>点击选择图片、拖拽图片到此处，或直接 <strong>Ctrl + V</strong> 粘贴截图</div>
               </div>
@@ -586,15 +570,15 @@
 
   <!-- Question Edit / Create Modal -->
   <div class="modal-backdrop hidden" id="questionModal">
-    <div class="modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="qModalTitle">
       <div class="modal-header">
         <h3 id="qModalTitle">编辑题目</h3>
-        <button class="btn-icon" id="qModalClose">&times;</button>
+        <button class="btn-icon" id="qModalClose" aria-label="关闭编辑题目">&times;</button>
       </div>
       <div class="modal-body">
         <input type="hidden" id="qEditId" />
         <div class="form-group">
-          <label>题型</label>
+          <label for="qEditType">题型</label>
           <select id="qEditType" class="input">
             <option value="single">单选题 (single)</option>
             <option value="multiple">多选题 (multiple)</option>
@@ -604,28 +588,28 @@
           </select>
         </div>
         <div class="form-group">
-          <label>题目</label>
+          <label for="qEditTitle">题目</label>
           <textarea id="qEditTitle" class="textarea" rows="3"></textarea>
         </div>
         <div class="form-group">
-          <label>选项</label>
+          <label for="qEditOptions">选项</label>
           <textarea id="qEditOptions" class="textarea" rows="3"></textarea>
         </div>
         <div class="form-group">
-          <label>答案（多选/多空用 # 分隔）</label>
+          <label for="qEditAnswer">答案（多选/多空用 # 分隔）</label>
           <textarea id="qEditAnswer" class="textarea" rows="2"></textarea>
         </div>
         <div class="form-group">
-          <label>所属课程（可手动纠正 AI 分类）</label>
+          <label for="qEditSubject">所属课程（可手动纠正 AI 分类）</label>
           <input type="text" id="qEditSubject" class="input" placeholder="例如：数据库原理；不确定可填待确认" />
         </div>
         <div class="form-group">
-          <label>解析</label>
+          <label for="qEditAnalysis">解析</label>
           <textarea id="qEditAnalysis" class="textarea" rows="2"></textarea>
         </div>
         <div class="two-col">
           <div class="form-group">
-            <label>复习分组</label>
+            <label for="qEditGroup">复习分组</label>
             <input type="text" id="qEditGroup" class="input" placeholder="默认复习本" />
           </div>
           <div class="form-group checkbox-bottom">
@@ -636,7 +620,7 @@
           </div>
         </div>
         <div class="form-group">
-          <label>复习笔记（仅用于个人复习记忆）</label>
+          <label for="qEditNote">复习笔记（仅用于个人复习记忆）</label>
           <textarea id="qEditNote" class="textarea" rows="2" placeholder="记录易错点、公式口诀等..."></textarea>
         </div>
       </div>
@@ -649,10 +633,10 @@
 
   <!-- Single-Question Deep Rethink Modal -->
   <div class="modal-backdrop hidden" id="rethinkModal">
-    <div class="modal modal-wide">
+    <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="rethinkModalTitle">
       <div class="modal-header">
-        <h3>单题深度重新思考 (Re-think)</h3>
-        <button class="btn-icon" id="rethinkModalClose">&times;</button>
+        <h3 id="rethinkModalTitle">单题深度重新思考 (Re-think)</h3>
+        <button class="btn-icon" id="rethinkModalClose" aria-label="关闭重新思考">&times;</button>
       </div>
       <div class="modal-body">
         <div class="rethink-summary" id="rethinkSummary"></div>
@@ -662,13 +646,13 @@
           <div class="rethink-old-box" id="rethinkOldAnswer"></div>
         </div>
         <div class="form-group">
-          <label>临时指定推理模型（仅本次重算生效，不改全局默认配置）</label>
+          <label for="rethinkModelInput">临时指定推理模型（仅本次重算生效，不改全局默认配置）</label>
           <div class="preset-row" id="rethinkModelChips"></div>
           <input type="text" id="rethinkModelInput" class="input" placeholder="留空沿用当前配置模型；可点上方标签选择更强模型（如 qwen4-max）" />
         </div>
         <div class="two-col">
           <div class="form-group">
-            <label>深度思考预算 (Thinking Budget)</label>
+            <label for="rethinkBudget">深度思考预算 (Thinking Budget)</label>
             <select id="rethinkBudget" class="input">
               <option value="4096">标准深度思考 (4096 tokens · 推荐)</option>
               <option value="8192">极限深度推理 (8192 tokens · 复杂计算题)</option>
@@ -681,7 +665,7 @@
           </div>
         </div>
         <div class="form-group">
-          <label>人工补充 / 纠错提示（可选）</label>
+          <label for="rethinkHint">人工补充 / 纠错提示（可选）</label>
           <textarea id="rethinkHint" class="textarea" rows="2" placeholder="例如：注意读取表格右侧 2.0MPa 对应列；或：所有保留小数请严格按题意四舍五入"></textarea>
         </div>
         <div class="rethink-result hidden" id="rethinkResultBox"></div>
@@ -695,13 +679,14 @@
 
   <!-- Lightbox Modal -->
   <div class="modal-backdrop hidden" id="lightboxModal">
-    <div class="lightbox-wrap">
+    <div class="lightbox-wrap" role="dialog" aria-modal="true" aria-label="图片预览">
       <img id="lightboxImg" src="" alt="预览图" />
       <button class="btn btn-secondary lightbox-close" id="lightboxClose">关闭</button>
     </div>
   </div>
 
-  <div id="toastContainer" class="toast-container"></div>
+  <div id="toastContainer" class="toast-container" role="status" aria-live="polite"></div>
   <script src="/static/app.js"></script>
 </body>
 </html>
+
